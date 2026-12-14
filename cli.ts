@@ -25,6 +25,7 @@ import { logs } from "./surfaces/cli/machine/logs.ts";
 import { doctor } from "./surfaces/cli/machine/doctor.ts";
 import { startServer } from "./surfaces/web/server.ts";
 import { startActions } from "./surfaces/web/actions.ts";
+import { sessionsList } from "./surfaces/web/sessions.ts";
 import { startAnswer, watchPeer } from "./core/accounts/snapshot.ts";
 import { forgetServer, liveServer, recordServer } from "./core/machine/machine-state.ts";
 import { ASK_EVERY_MS } from "./core/accounts/providers.ts";
@@ -65,7 +66,7 @@ const start: Command = {
     // The other side: whether it runs, asked every 5 s, and its running sessions, every 15 s.
     const view = watchPeer();
     const { actions, tick } = startActions();
-    const server = await startServer({ read: () => startAnswer(new Date(), view), port, actions });
+    const server = await startServer({ read: () => startAnswer(new Date(), view), port, actions, reads: { sessions: sessionsList() } });
     // Where the sidebar finds it, taken away when it stops.
     recordServer({ port: server.port, token: server.token });
     // It runs on its own, its output thrown away: what it does and how it ends go to core.log

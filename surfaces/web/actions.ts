@@ -11,6 +11,7 @@ import { refreshUsage } from "../../core/accounts/usage-refresh.ts";
 import { captureAsync } from "../../core/output/output.ts";
 import { log, logChange } from "../../core/machine/log.ts";
 import type { Action } from "./server.ts";
+import { archiveSession, removeSession } from "./sessions.ts";
 
 const known = (body: unknown): Profile | null => {
   const name = (body as { profile?: unknown } | null)?.profile;
@@ -104,6 +105,10 @@ export function startActions() {
       const opened = openDesktop(name, launcherDir(), { app });
       return { status: opened.ok ? 200 : 409, body: opened };
     },
+    // The sessions' menu: no sink to capture, so they do not wait for the queue, and they work in a
+    // process of their own, since they ask the other side.
+    "sessions/archive": archiveSession(),
+    "sessions/delete": removeSession(),
   };
   return { actions, tick };
 }

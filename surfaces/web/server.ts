@@ -19,6 +19,9 @@ export type ServerOptions = {
   // What a client may ask for: POST /api/<name> with a JSON body; each answers
   // its status and body. Everything else stays read only.
   actions?: Record<string, (body: unknown) => Action | Promise<Action>>;
+  // More to read: GET /api/<name>, the query string in and the answer out, which may take its time
+  // (nothing else waits for it). A name here that the server already reads is not replaced.
+  reads?: Record<string, (query: URLSearchParams) => Action | Promise<Action>>;
 };
 
 export type Action = { status: number; body: unknown };
@@ -26,6 +29,7 @@ export type Action = { status: number; body: unknown };
 // What a read gets to answer with: the request, the response (for a stream), `send` for a plain
 // answer, and the security headers every answer carries.
 type ReadContext = {
+  url: URL;
   req: http.IncomingMessage;
   res: http.ServerResponse;
   send: (status: number, body?: string | Buffer, type?: string) => void;
@@ -48,7 +52,7 @@ const sameToken = (given: string | null, token: string) => {
   return a.length === b.length && timingSafeEqual(a, b);
 };
 
-export async function startServer({ read: readData, port = 7337, token = randomBytes(24).toString("base64url"), pollMs = 2000, actions = {} }: ServerOptions): Promise<RunningServer> {
+export async function startServer({ read: readData, port = 7337, token = randomBytes(24).toString("base64url"), pollMs = 2000, actions = {}, reads: more = {} }: ServerOptions): Promise<RunningServer> {
   const streams = new Set<http.ServerResponse>();
   let actual = 0;
   // A read that throws (a state file half written, say) answers its error instead of stopping
@@ -67,6 +71,19 @@ export async function startServer({ read: readData, port = 7337, token = randomB
   // What a client may read: GET /api/<name>, each given the request and how to answer it. A new
   // read is one more entry.
   const reads: Record<string, (ctx: ReadContext) => void> = {
+    ...Object.fromEntries(
+      Object.entries(more).map(([name, answer]) => [
+        name,
+        async ({ url, send }: ReadContext) => {
+          try {
+            const { status, body } = await answer(url.searchParams);
+            send(status, JSON.stringify(versioned(body)), "application/json; charset=utf-8");
+          } catch (err) {
+            send(500, JSON.stringify(versioned({ error: (err as Error).message })), "application/json; charset=utf-8");
+          }
+        },
+      ]),
+    ),
     usage: ({ send }) => send(200, JSON.stringify(read()), "application/json; charset=utf-8"),
     events: ({ req, res, security }) => {
       res.writeHead(200, { ...security, "content-type": "text/event-stream", connection: "keep-alive" });
@@ -145,7 +162,7 @@ export async function startServer({ read: readData, port = 7337, token = randomB
     if (url.pathname.startsWith("/api/")) {
       if (!sameToken(req.headers["x-dotagents-token"]?.toString() ?? url.searchParams.get("token"), token)) return send(401, "token needed");
       const name = url.pathname.slice(5);
-      if (Object.hasOwn(reads, name)) return reads[name]({ req, res, send, security });
+      if (Object.hasOwn(reads, name)) return reads[name]({ url, req, res, send, security });
       if (Object.hasOwn(actions, name)) return send(405, "POST only");
       return send(404, "not found");
     }
