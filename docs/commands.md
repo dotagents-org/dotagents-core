@@ -127,7 +127,7 @@ dotagents switch personal --here   # only on this side
 dotagents switch --save work       # the login now in ~/.claude (after a /login) is work's
 ```
 
-For one person who holds several Claude seats (ADR 0004 in the workspace's `.artifacts/decisions/`). Each side of the machine has one slot, `~/.claude` (its `.credentials.json`) with the `oauthAccount` block of `~/.claude.json`; the command line, the VS Code extension and the Desktop's Code tab in WSL mode read it, so they change together, and an open conversation goes on in the new account when you type "continue" in it.
+For one person who holds several Claude seats (ADR 0004 in the workspace's `.artifacts/decisions/`). Each side of the machine has one slot, `~/.claude` (its `.credentials.json`) with the `oauthAccount` block of `~/.claude.json`; the command line, the VS Code extension and the Desktop's Code tab in WSL mode read it, so they change together, and an open conversation goes on in the new account when you type "continue" in it. Since Claude Code 2.1.333, the open conversation first asks: **This session belongs to another account**. Pick **Continue, and don't ask again** for your own accounts; Claude Code remembers each pair in one direction only, so it asks once for each direction. dotagents doesn't turn this question off, since it also guards against an account of another organization.
 
 Every account's login is kept in a vault, one per profile and side, in `~/.config/dotagents/vault/<profile>/`, readable only by you. A switch:
 
