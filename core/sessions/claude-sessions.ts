@@ -113,77 +113,83 @@ export const projectSlug = (dir: string) => path.resolve(dir).replace(/[^A-Za-z0
 export type ClaudeScanOptions = { under?: string; now: number; running: ProcessProbe; peerRunning?: PeerRunning; fromPeer: (p: string, peer: Peer) => string | null };
 
 // Every Claude Code session of the config folders, in no particular order.
-export function listClaudeSessions(dirs: ConfigDir[], { under, now, running, peerRunning: askPeer, fromPeer }: ClaudeScanOptions): Session[] {
-  const list: Session[] = [];
-  for (const cd of dirs) {
-    // The other side is asked once, and only when it has a session to ask about.
-    let asked = false;
-    let peerLive: Set<string> | null = null;
-    const liveThere = () => {
-      if (!asked && cd.peer && askPeer) peerLive = askPeer(cd.peer);
-      asked = true;
-      return peerLive;
-    };
-    const pids = cd.peer ? null : runningPids(cd.dir, running);
-    const live = pids && new Set(pids.keys());
-    const projects = path.join(cd.dir, "projects");
-    let slugs: string[];
-    try {
-      slugs = fs.readdirSync(projects);
-    } catch {
-      continue;
-    }
-    for (const slug of slugs) {
-      let names: string[];
-      try {
-        names = fs.readdirSync(path.join(projects, slug)).filter((n) => n.endsWith(".jsonl"));
-      } catch {
-        continue;
-      }
-      const readSession = (name: string): Session | null => {
-        const file = path.join(projects, slug, name);
-        let st: fs.Stats;
-        let info: ReturnType<typeof summary>;
-        try {
-          st = fs.statSync(file);
-          info = summary(file);
-        } catch {
-          return null;
-        }
-        let localCwd = info.cwd && cd.peer ? fromPeer(info.cwd, cd.peer) : info.cwd;
-        // A transcript with no record of its folder (Claude Code leaves a title-only stub when a
-        // session opens and closes with no message) still sits in its project's folder, whose
-        // name is that folder's path.
-        if (under && !info.cwd && slug === projectSlug(under)) localCwd = under;
-        if (under && !(localCwd && inside(localCwd, under))) return null;
-        const id = path.basename(name, ".jsonl");
-        const known = live ?? liveThere();
-        return {
-          id,
-          agent: "claude",
-          side: cd.side,
-          configDir: cd.dir,
-          file,
-          cwd: info.cwd,
-          localCwd,
-          title: info.title,
-          started: info.started,
-          ended: info.ended,
-          bytes: st.size,
-          mtime: st.mtimeMs,
-          accounts: info.accounts,
-          running: Boolean(known?.has(id)) || now - st.mtimeMs < RECENT_MS,
-          pid: pids?.get(id) ?? null,
-          checked: known !== null,
-        };
-      };
-      for (const name of names) {
-        const session = readSession(name);
-        if (session) list.push(session);
-      }
+export function listClaudeSessions(dirs: ConfigDir[], options: ClaudeScanOptions): Session[] {
+  return dirs.flatMap((cd) => listConfigDir(cd, options));
+}
+
+function listConfigDir(cd: ConfigDir, options: ClaudeScanOptions): Session[] {
+  const liveness = livenessOf(cd, options);
+  const projects = path.join(cd.dir, "projects");
+  const sessions: Session[] = [];
+  for (const slug of readNames(projects)) {
+    for (const name of readNames(path.join(projects, slug)).filter((n) => n.endsWith(".jsonl"))) {
+      const session = readSession(cd, path.join(projects, slug, name), slug, liveness, options);
+      if (session) sessions.push(session);
     }
   }
-  return list;
+  return sessions;
+}
+
+// The names in a folder; none when it can't be read (no projects yet, or one removed meanwhile).
+function readNames(dir: string) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+// What is running in a config folder: this side's processes are read at once; the other side is
+// asked once, and only when it has a session to ask about. known() is null when it can't say.
+function livenessOf(cd: ConfigDir, { running, peerRunning: askPeer }: ClaudeScanOptions) {
+  const pids = cd.peer ? null : runningPids(cd.dir, running);
+  const live = pids && new Set(pids.keys());
+  let asked = false;
+  let peerLive: Set<string> | null = null;
+  const known = () => {
+    if (live) return live;
+    if (!asked && cd.peer && askPeer) peerLive = askPeer(cd.peer);
+    asked = true;
+    return peerLive;
+  };
+  return { pids, known };
+}
+
+function readSession(cd: ConfigDir, file: string, slug: string, { pids, known }: ReturnType<typeof livenessOf>, { under, now, fromPeer }: ClaudeScanOptions): Session | null {
+  let st: fs.Stats;
+  let info: ReturnType<typeof summary>;
+  try {
+    st = fs.statSync(file);
+    info = summary(file);
+  } catch {
+    return null;
+  }
+  let localCwd = info.cwd && cd.peer ? fromPeer(info.cwd, cd.peer) : info.cwd;
+  // A transcript with no record of its folder (Claude Code leaves a title-only stub when a
+  // session opens and closes with no message) still sits in its project's folder, whose
+  // name is that folder's path.
+  if (under && !info.cwd && slug === projectSlug(under)) localCwd = under;
+  if (under && !(localCwd && inside(localCwd, under))) return null;
+  const id = path.basename(file, ".jsonl");
+  const live = known();
+  return {
+    id,
+    agent: "claude",
+    side: cd.side,
+    configDir: cd.dir,
+    file,
+    cwd: info.cwd,
+    localCwd,
+    title: info.title,
+    started: info.started,
+    ended: info.ended,
+    bytes: st.size,
+    mtime: st.mtimeMs,
+    accounts: info.accounts,
+    running: Boolean(live?.has(id)) || now - st.mtimeMs < RECENT_MS,
+    pid: pids?.get(id) ?? null,
+    checked: live !== null,
+  };
 }
 
 // What Claude Code keeps for a session: the transcript, its folder (subagents, tool results), its
