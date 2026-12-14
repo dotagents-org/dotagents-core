@@ -23,74 +23,24 @@ import { update } from "./surfaces/cli/machine/update.ts";
 import { usage } from "./surfaces/cli/accounts/usage.ts";
 import { logs } from "./surfaces/cli/machine/logs.ts";
 import { doctor } from "./surfaces/cli/machine/doctor.ts";
-import { startServer, type Action } from "./surfaces/web/server.ts";
+import { startServer } from "./surfaces/web/server.ts";
+import { startActions } from "./surfaces/web/actions.ts";
 import { startAnswer, watchPeer } from "./core/accounts/snapshot.ts";
-import { openDesktop } from "./core/machine/desktop.ts";
-import { forgetServer, liveServer, loadMachine, loadProfiles, recordServer, sideName, type Profile } from "./core/machine/machine-state.ts";
-import { launcherDir } from "./core/accounts/profiles.ts";
-import { type SlotWrittenError, type SwitchResult, peerSwitch, switchProfile } from "./core/accounts/switch.ts";
-import { ASK_EVERY_MS, providerFor } from "./core/accounts/providers.ts";
-import { refreshUsage } from "./core/accounts/usage-refresh.ts";
+import { forgetServer, liveServer, recordServer } from "./core/machine/machine-state.ts";
+import { ASK_EVERY_MS } from "./core/accounts/providers.ts";
 import { untrack, workspaces } from "./surfaces/cli/workspace/workspaces.ts";
 import { UsageError, parseArgs } from "./core/common.ts";
-import { brand, captureAsync, displayPath, fancy, setStepDrawer, tone } from "./core/output/output.ts";
+import { brand, displayPath, fancy, setStepDrawer, tone } from "./core/output/output.ts";
 import { spinnerStep } from "./surfaces/cli/prompts.ts";
 import { state } from "./core/state.ts";
-import { log, logChange } from "./core/machine/log.ts";
+import { log } from "./core/machine/log.ts";
 
-// The local API the dotagents sidebar reads its accounts from. Defined here, at the root, because it
-// joins two surfaces: the command line starts it, surfaces/web/ serves it.
+// The local API the dotagents sidebar reads its accounts from. Wired here, at the root, because it
+// joins two surfaces: the command line starts it, surfaces/web/ serves it and holds its actions.
 const repo = path.dirname(fileURLToPath(import.meta.url));
 if (fancy) setStepDrawer(spinnerStep);
 const version = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")).version;
 const { bold, muted, high } = tone;
-
-const known = (body: unknown): Profile | null => {
-  const name = (body as { profile?: unknown } | null)?.profile;
-  return typeof name === "string" ? loadProfiles().find((p) => p.name === name) ?? null : null;
-};
-
-type Serial = <T>(fn: () => Promise<T>) => Promise<T>;
-
-// The sidebar's switch request: validate the profile and side before touching either slot.
-async function switchAction(body: unknown, oneAtATime: Serial): Promise<Action> {
-  const profile = known(body);
-  if (!profile) return { status: 404, body: { ok: false, detail: "no such profile" } };
-  const name = profile.name;
-  const side = (body as { side?: unknown }).side;
-  let peer;
-  try {
-    peer = loadMachine().peer;
-  } catch {
-    peer = undefined;
-  }
-  if (side !== undefined && side !== sideName() && side !== peer?.name) return { status: 404, body: { ok: false, detail: "no such side" } };
-  // What to do after a switch, as the switch command says it: the open sessions' account
-  const next = providerFor(profile).switched;
-  if (side !== undefined && side === peer?.name) {
-    // The account the profile holds here: the other side refuses its profile of that name holding another
-    const expect = providerFor(profile).saved(profile)?.id;
-    if (!expect) return { status: 409, body: { ok: false, detail: `${name} has no login saved here to check the other side's against` } };
-    const other = await oneAtATime(async () => peerSwitch(name, expect));
-    if (!other) return { status: 502, body: { ok: false, detail: "no other side" } };
-    // next as on this side: only when that side's slot changed, even if its switch then failed
-    return { status: other.ok ? 200 : 502, body: { ok: other.ok, detail: other.detail, ...(other.changed ? { next } : {}) } };
-  }
-  try {
-    let result: SwitchResult | undefined;
-    const events = await oneAtATime(() => captureAsync(async () => void (result = await switchProfile({ name, here: side !== undefined }))));
-    const failed = events.filter((e) => e.kind === "result" && e.status === "failed");
-    // As the switch command: next only when a slot changed, even when the other side then failed,
-    // since the sessions on the side that changed still keep the old account
-    const changed = result?.slotChanged || result?.otherChanged ? { next } : {};
-    if (failed.length) return { status: 502, body: { ok: false, detail: failed.map((e) => ("detail" in e ? e.detail : "")).join("; "), ...changed } };
-    return { status: 200, body: { ok: true, detail: `now ${name}`, ...changed } };
-  } catch (err) {
-    log("core", "error", "start switch", err as Error);
-    // A slot written before the step that threw: the sessions on it keep the old account all the same
-    return { status: 409, body: { ok: false, detail: (err as Error).message, ...((err as SlotWrittenError).slotChanged ? { next } : {}) } };
-  }
-}
 
 const start: Command = {
   name: "start",
@@ -114,54 +64,8 @@ const start: Command = {
     }
     // The other side: whether it runs, asked every 5 s, and its running sessions, every 15 s.
     const view = watchPeer();
-    // The refresh and the switch capture their events through one shared sink: one at a time, or
-    // one's failures land in the other's list.
-    let queue: Promise<unknown> = Promise.resolve();
-    const oneAtATime = <T>(fn: () => Promise<T>): Promise<T> => {
-      const run = queue.then(fn, fn);
-      queue = run.catch(() => {});
-      return run;
-    };
-    // The live usage, every minute; a failure is printed when it changes, not on every tick.
-    const said = new Map<string, string>();
-    const tick = async () => {
-      const events = await oneAtATime(() => captureAsync(() => refreshUsage()));
-      for (const e of events) {
-        if (e.kind !== "result" || e.status === "ok") continue;
-        const text = e.status === "failed" ? e.detail : "";
-        if ((said.get(e.target) ?? "") !== text && text) console.error(`${new Date().toLocaleTimeString("en-GB")}  ${e.target}: ${text}`);
-        logChange("core", "error", `usage ${e.target}`, text || null);
-        said.set(e.target, text);
-      }
-      return events;
-    };
-    const server = await startServer({
-      read: () => startAnswer(new Date(), view),
-      port,
-      // The accounts tab's buttons, in the dotagents sidebar.
-      actions: {
-        // On both sides, or on one: { "side": "WSL" } names it.
-        switch: (body) => switchAction(body, oneAtATime),
-        // The accounts tab's refresh: the minute's update, now.
-        refresh: async () => {
-          const failed = (await tick()).flatMap((e) => (e.kind === "result" && e.status === "failed" ? [`${e.target}: ${e.detail}`] : []));
-          return { status: failed.length ? 502 : 200, body: { ok: !failed.length, detail: failed.join("; ") } };
-        },
-        desktop: (body) => {
-          const profile = known(body);
-          if (!profile) return { status: 404, body: { ok: false, detail: "no such profile" } };
-          const name = profile.name;
-          let app;
-          try {
-            app = providerFor(profile).desktop;
-          } catch (err) {
-            return { status: 409, body: { ok: false, detail: (err as Error).message } };
-          }
-          const opened = openDesktop(name, launcherDir(), { app });
-          return { status: opened.ok ? 200 : 409, body: opened };
-        },
-      },
-    });
+    const { actions, tick } = startActions();
+    const server = await startServer({ read: () => startAnswer(new Date(), view), port, actions });
     // Where the sidebar finds it, taken away when it stops.
     recordServer({ port: server.port, token: server.token });
     // It runs on its own, its output thrown away: what it does and how it ends go to core.log

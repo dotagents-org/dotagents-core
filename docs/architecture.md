@@ -20,7 +20,8 @@ dotagents-core/
 ├── surfaces/                  the ways in, each using core/ only
 │   ├── cli/                   one file per command (its help, its questions, its run), in the help's groups:
 │   │                          accounts/, workspace/, machine/; shared.ts and prompts.ts serve them all
-│   └── web/                   server.ts: the local API of dotagents start (127.0.0.1, token, live events, apiVersion)
+│   └── web/                   server.ts: the local API of dotagents start (127.0.0.1, token, live events, apiVersion);
+│                              actions.ts: what its buttons do (switch, refresh, desktop)
 ├── test/                      unit tests (node:test), in the same folders as core/
 ├── .github/workflows/         CI: skill validation and command tests on three systems
 └── package.json
@@ -32,7 +33,7 @@ The configuration (global instructions, rules, settings, own skills, profile ico
 
 The command is TypeScript run directly by Node (type stripping, no build step) with one dependency: `@clack/prompts`, for the questions and the spinners. The colors come from `core/output/theme.ts`. `cli.ts` reads the arguments and hands them to one of the commands in `surfaces/cli/`, which asks the questions and calls the modules. Everything that decides what a workspace or a machine should look like lives in `core/`, in a few modules with small interfaces.
 
-**Core and surfaces.** `core/` holds the data and the actions and draws nothing. A surface is a way in: the commands (`surfaces/cli/`) and the local API (`surfaces/web/`, which the dotagents sidebar reads over HTTP; the panel, the avatars and everything else drawn live there). Nothing here draws a page. Each surface uses `core/` and never another surface; `cli.ts`, at the root, is the one place that picks one, and where `start` joins the command line to the web server. `test/boundaries.test.ts` fails when an import breaks the rule.
+**Core and surfaces.** `core/` holds the data and the actions and draws nothing. A surface is a way in: the commands (`surfaces/cli/`) and the local API (`surfaces/web/`, which the dotagents sidebar reads over HTTP; the panel, the avatars and everything else drawn live there). Nothing here draws a page. Each surface uses `core/` and never another surface; `cli.ts`, at the root, is the one place that picks one, and where `start` joins the command line to the web server (the actions it hands over are in `surfaces/web/actions.ts`). `test/boundaries.test.ts` fails when an import breaks the rule.
 
 The arrows point to what a part uses, and none runs in a circle (`test/boundaries.test.ts`). The accounts go one way: surfaces, then the coordination, then `providers.ts`, then each provider's files, then the storage they share. The table below gives each module's interface.
 
