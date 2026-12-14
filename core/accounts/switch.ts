@@ -8,7 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { log } from "../machine/log.ts";
 import { type Profile, loadMachine, loadProfiles, sideName } from "../machine/machine-state.ts";
-import { wslDistroArgs } from "../machine/peer.ts";
+import { peerInvocation } from "../machine/peer.ts";
 import { checkWarn, report, section } from "../output/output.ts";
 import { type Login, type Provider, type SwitchContext, type SwitchOptions, providerFor, providers } from "./providers.ts";
 import { state } from "../state.ts";
@@ -35,12 +35,8 @@ export const peerSwitch: PeerSwitch = (name, expect) => {
   // switch by name alone: refused here, nothing run there.
   if (!expect || !/^[A-Za-z0-9_-]+$/.test(expect)) return { ok: false, detail: `${peer.name}: can't tell which account ${name} holds here, so its profile there isn't switched`, changed: false };
   const check = ` --expect ${expect}`;
-  // -i too: a login shell alone skips ~/.bashrc, where nvm puts its Node on the PATH, and the
-  // distro's own Node may be too old to run dotagents
-  const run =
-    process.platform === "win32"
-      ? spawnSync("wsl.exe", [...wslDistroArgs(), "-e", "bash", "-lic", `dotagents switch ${name} --here${check}`], { encoding: "utf8", timeout: 60_000, windowsHide: true })
-      : spawnSync("powershell.exe", ["-NoProfile", "-Command", `dotagents switch ${name} --here${check}`], { encoding: "utf8", timeout: 60_000, cwd: "/mnt/c" });
+  const { command, args, cwd } = peerInvocation(`dotagents switch ${name} --here${check}`);
+  const run = spawnSync(command, args, { encoding: "utf8", timeout: 60_000, windowsHide: true, cwd });
   const changed = slotChanged(`${run.stdout ?? ""}`);
   if (run.status === 0) return { ok: true, detail: `${peer.name}: ${name}`, changed };
   log("core", "error", "peer switch", `dotagents switch ${name} --here on ${peer.name}: exit ${run.status}${run.error ? `, ${run.error.message}` : ""}\n${run.stdout ?? ""}${run.stderr ?? ""}`);

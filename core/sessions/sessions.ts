@@ -16,7 +16,7 @@ import { type CodexDelete, type CodexDir, type RolloutProbe, codexDelete, codexD
 import { type ProcessProbe, defaultConfigDir, runningProcess } from "../claude-code.ts";
 import { isWindows } from "../common.ts";
 import { type Peer, loadMachine } from "../machine/machine-state.ts";
-import { wslDistroArgs } from "../machine/peer.ts";
+import { peerInvocation } from "../machine/peer.ts";
 import { report } from "../output/output.ts";
 import { state } from "../state.ts";
 import { HEAD_BYTES, clip, inside, parseLine } from "./jsonl.ts";
@@ -139,13 +139,10 @@ export type PeerRunning = (peer: Peer) => Set<string> | null;
 
 export const parseRunningIds = (stdout: string) => new Set(stdout.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^[0-9a-f-]{36}$/i.test(line)));
 
-const peerCommand = (): [string, string[], string | undefined] => isWindows
-  ? ["wsl.exe", [...wslDistroArgs(), "-e", "bash", "-lic", "dotagents sessions --running"], undefined]
-  : ["powershell.exe", ["-NoProfile", "-Command", "dotagents sessions --running"], "/mnt/c"];
+const sessionsRunning = () => peerInvocation("dotagents sessions --running");
 
-// From Windows, bash -lic as in core/accounts/switch.ts: an interactive shell reads ~/.bashrc, where nvm sets Node
 export const peerRunning: PeerRunning = () => {
-  const [command, args, cwd] = peerCommand();
+  const { command, args, cwd } = sessionsRunning();
   const run = spawnSync(command, args, { encoding: "utf8", timeout: 30_000, windowsHide: true, cwd });
   logChange("core", "error", "peer sessions", run.status === 0 ? null : `dotagents sessions --running on the other side: exit ${run.status}${run.error ? `, ${run.error.message}` : ""}\n${run.stderr ?? ""}`);
   if (run.status !== 0) return null;
@@ -156,7 +153,7 @@ export const peerRunning: PeerRunning = () => {
 // powershell.exe or wsl.exe takes to start.
 export const peerRunningLater = (): Promise<Set<string> | null> =>
   new Promise((resolve) => {
-    const [command, args, cwd] = peerCommand();
+    const { command, args, cwd } = sessionsRunning();
     execFile(command, args, { encoding: "utf8", timeout: 30_000, windowsHide: true, cwd }, (err, stdout, stderr) => {
       logChange("core", "error", "peer sessions", err ? `dotagents sessions --running on the other side: ${err.message}\n${stderr}` : null);
       resolve(err ? null : parseRunningIds(stdout));
