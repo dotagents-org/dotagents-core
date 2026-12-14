@@ -7,6 +7,7 @@ import { accountColors, accountLabels } from "../../../core/accounts/account-lab
 import { UsageError } from "../../../core/common.ts";
 import { checkWarn, displayPath, fancy, finish, header, ink, interactive, line, report, section, tone } from "../../../core/output/output.ts";
 import { type Session, deleteSession, listSessions, peerRunning, runningIds, sessionSource, sessionSources } from "../../../core/sessions/sessions.ts";
+import { sessionRecords } from "../../../core/sessions/session-view.ts";
 import { state } from "../../../core/state.ts";
 import { plural, type Command, type Context, fitHint, workspaceArg } from "../shared.ts";
 import { loadPrompts } from "../prompts.ts";
@@ -55,23 +56,6 @@ function paintedDetails(s: Session, labels: AccountLabels, colors: Map<string, s
     .join("  ");
 }
 
-function json(list: Session[], labels: AccountLabels) {
-  return list.map((s) => ({
-    id: s.id,
-    agent: s.agent,
-    side: s.side,
-    title: s.title,
-    cwd: s.cwd,
-    started: s.started,
-    ended: s.ended,
-    bytes: s.bytes,
-    accounts: s.accounts.map((uuid) => ({ uuid, label: labels.get(uuid) ?? null })),
-    shared: s.accounts.length > 1,
-    running: s.running,
-    file: s.file,
-  }));
-}
-
 // The folder a command lists, or every project's with --all.
 const scope = (ctx: Context) => (ctx.args.all ? undefined : workspaceArg(ctx));
 
@@ -96,7 +80,7 @@ export const sessions: Command = {
     const under = scope(ctx);
     const list = listSessions({ under, agent: agentArg(ctx), warn: console.error });
     const labels = accountLabels();
-    if (ctx.args.json) return console.log(JSON.stringify(json(list, labels), null, 2));
+    if (ctx.args.json) return console.log(JSON.stringify(sessionRecords(list, labels), null, 2));
     if (!fancy) {
       for (const s of list) console.log([s.id, s.agent, s.side, when(s), s.bytes, s.running ? "running" : "-", s.accounts.join("+") || "-", s.title].join("\t"));
       return;
