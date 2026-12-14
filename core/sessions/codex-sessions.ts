@@ -17,6 +17,8 @@ import { peerCodexFolders } from "../accounts/providers/codex-usage.ts";
 import { isWindows } from "../common.ts";
 import { type Peer, loadMachine, sidePeer } from "../machine/machine-state.ts";
 import { pathOnlyEnv, peerAgentLine, runOnPeer } from "../machine/peer.ts";
+import { report } from "../output/output.ts";
+import { state } from "../state.ts";
 import { HEAD_BYTES, clip, inside, parseLine } from "./jsonl.ts";
 import { type Session, RECENT_MS } from "./session.ts";
 
@@ -311,3 +313,39 @@ export const codexDelete: CodexDelete = (id, peer, origin) => {
   // On Windows a codex npm installed is a .cmd, which only a shell runs
   return spawnSync("codex", ["delete", "--force", id], { encoding: "utf8", timeout: 60_000, windowsHide: true, shell: isWindows, env }).status === 0;
 };
+
+// A Codex conversation, through Codex, which deletes its subagents' rollouts and its own records too.
+// Where dotagents can see the processes (Linux, WSL), one that is open is never deleted, and looked
+// at again right before. Where it can't (the other side, Windows), whether Codex still has it open is
+// unknown: only a person's confirmation (evenRunning, which --yes never gives) lets it go, since the
+// delete may reach the thread a running Codex owns.
+export function deleteCodexSession(s: Session, evenRunning: boolean, codex: CodexDelete, probe?: RolloutProbe) {
+  // Looked at again, every rollout of it, from where it was listed
+  const current = codexNow(s, probe);
+  if (!current) {
+    report("skipped", s.file, s.origin ? `${s.side} or its Codex folder isn't what was listed, or the conversation is gone; list it again` : "it is gone; list the sessions again");
+    return false;
+  }
+  if ("error" in current) {
+    report("skipped", s.file, current.error);
+    return false;
+  }
+  const { session: now, peer } = current;
+  if (now.mtime !== s.mtime || now.bytes !== s.bytes) {
+    report("skipped", s.file, "changed since it was listed (written, or a rollout added); list it again");
+    return false;
+  }
+  // The conversation this very command runs in is never one to delete, whatever else is known
+  if (process.env.CODEX_THREAD_ID === s.id || now.rolloutOpen || (now.checked && now.running)) {
+    report("skipped", s.file, "still running; close it first");
+    return false;
+  }
+  if (!now.checked && !evenRunning) {
+    report("skipped", s.file, `can't tell whether Codex still has it open on ${s.side}; close it there, then confirm the deletion in a terminal`);
+    return false;
+  }
+  if (state.dryRun) return report("would update", s.file, "would delete it with codex delete"), true;
+  if (codex(s.id, peer, now.origin)) return report("updated", s.file, "deleted with codex delete"), true;
+  report("failed", s.file, `codex delete ${s.id} failed${peer ? ` on ${peer.name}` : ""}; delete it there with: codex delete ${s.id}`);
+  return false;
+}

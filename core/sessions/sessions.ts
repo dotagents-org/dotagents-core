@@ -8,11 +8,9 @@
 // that side's dotagents (`sessions --running`), when the caller passes that adapter. Either way a
 // transcript written in the last RECENT_MS counts as running too.
 
-import { type CodexDelete, type CodexDir, type RolloutProbe, codexDelete, codexDirs, codexNow, listCodexSessions } from "./codex-sessions.ts";
+import { type CodexDelete, type CodexDir, type RolloutProbe, codexDelete, codexDirs, deleteCodexSession, listCodexSessions } from "./codex-sessions.ts";
 import { type ConfigDir, type ProcessStopper, claudeDirs, deleteClaudeSession, listClaudeSessions, projectSlug, runningIds, runningPids, sessionFiles, stopProcess } from "./claude-sessions.ts";
 import { type ProcessProbe, runningProcess } from "../claude-code.ts";
-import { report } from "../output/output.ts";
-import { state } from "../state.ts";
 import { type PeerRunning, fromPeer, parseRunningIds, peerRunning, peerRunningLater, thisSide } from "./session-peer.ts";
 import { RECENT_MS, type Session } from "./session.ts";
 
@@ -35,44 +33,8 @@ export function listSessions({ dirs, codex, agent, under, now = Date.now(), runn
   return list.sort((a, b) => last(b) - last(a));
 }
 
-// A Codex conversation, through Codex, which deletes its subagents' rollouts and its own records too.
-// Where dotagents can see the processes (Linux, WSL), one that is open is never deleted, and looked
-// at again right before. Where it can't (the other side, Windows), whether Codex still has it open is
-// unknown: only a person's confirmation (evenRunning, which --yes never gives) lets it go, since the
-// delete may reach the thread a running Codex owns.
-function deleteCodex(s: Session, evenRunning: boolean, codex: CodexDelete, probe?: RolloutProbe) {
-  // Looked at again, every rollout of it, from where it was listed
-  const current = codexNow(s, probe);
-  if (!current) {
-    report("skipped", s.file, s.origin ? `${s.side} or its Codex folder isn't what was listed, or the conversation is gone; list it again` : "it is gone; list the sessions again");
-    return false;
-  }
-  if ("error" in current) {
-    report("skipped", s.file, current.error);
-    return false;
-  }
-  const { session: now, peer } = current;
-  if (now.mtime !== s.mtime || now.bytes !== s.bytes) {
-    report("skipped", s.file, "changed since it was listed (written, or a rollout added); list it again");
-    return false;
-  }
-  // The conversation this very command runs in is never one to delete, whatever else is known
-  if (process.env.CODEX_THREAD_ID === s.id || now.rolloutOpen || (now.checked && now.running)) {
-    report("skipped", s.file, "still running; close it first");
-    return false;
-  }
-  if (!now.checked && !evenRunning) {
-    report("skipped", s.file, `can't tell whether Codex still has it open on ${s.side}; close it there, then confirm the deletion in a terminal`);
-    return false;
-  }
-  if (state.dryRun) return report("would update", s.file, "would delete it with codex delete"), true;
-  if (codex(s.id, peer, now.origin)) return report("updated", s.file, "deleted with codex delete"), true;
-  report("failed", s.file, `codex delete ${s.id} failed${peer ? ` on ${peer.name}` : ""}; delete it there with: codex delete ${s.id}`);
-  return false;
-}
-
 // Deletes a session's files through its agent. Honors --dry-run; what is already gone is left alone,
 // so it can run again.
 export function deleteSession(s: Session, { evenRunning = false, stop = stopProcess, codex = codexDelete, probe }: { evenRunning?: boolean; stop?: ProcessStopper; codex?: CodexDelete; probe?: RolloutProbe } = {}) {
-  return s.agent === "codex" ? deleteCodex(s, evenRunning, codex, probe) : deleteClaudeSession(s, evenRunning, stop);
+  return s.agent === "codex" ? deleteCodexSession(s, evenRunning, codex, probe) : deleteClaudeSession(s, evenRunning, stop);
 }
