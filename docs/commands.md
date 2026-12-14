@@ -241,7 +241,7 @@ dotagents start --port 0     # any free port
 dotagents start --dry-run    # preview without starting the API or writing state
 ```
 
-Starts the accounts' local API, which the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) reads to show every account (its accounts tab and the status bar) and to switch; the sidebar starts one in the background when none answers. It serves no pages: only `/api/usage` (the same data as `usage --json`, with what follows) and `/api/events`, which sends it again whenever it changes, and the actions below. While it runs, it asks Anthropic and OpenAI for each profile's usage every minute, as `usage --refresh` does, and prints a failure when it changes. It listens only on `127.0.0.1`, answers only requests addressed to itself (so a web page elsewhere can't reach it) and nothing without the token it leaves in `start.json`. Ctrl+C stops it.
+Starts the accounts' local API, which the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) reads to show every account (its accounts tab and the status bar) and to switch; the sidebar starts one in the background when none answers. It serves no pages: only `/api/usage` (the same data as `usage --json`, with what follows), `/api/events`, which sends it again whenever it changes, `/api/sessions` (the sessions of a folder or of every project, as `sessions --json` lists them) and the actions below. While it runs, it asks Anthropic and OpenAI for each profile's usage every minute, as `usage --refresh` does, and prints a failure when it changes. It listens only on `127.0.0.1`, answers only requests addressed to itself (so a web page elsewhere can't reach it) and nothing without the token it leaves in `start.json`. Ctrl+C stops it.
 
 Started by hand it lives as long as its terminal. To run it on its own, the way the sidebar starts it: on Linux and macOS, `nohup dotagents start >/dev/null 2>&1 &`; on Windows, `Start-Process -WindowStyle Hidden -FilePath dotagents.cmd -ArgumentList start` in PowerShell, so no console window holds it.
 
@@ -249,7 +249,7 @@ The other side of the machine is read only while it runs: on Windows, the server
 
 See the [API contract](start-api.md) for `sides`, `slots`, `current` and the full profile fields. The `desktop` action opens the profile's launcher on Windows for both providers.
 
-Three actions, for the sidebar's accounts tab, are the only writes. Each takes a JSON body (`{ "profile": "<name>" }` for the first two), with the token in the `x-dotagents-token` header (never in the address); a GET there answers 405, an unknown profile 404:
+Five writes: three for the accounts tab, two on a session. `POST /api/sessions/archive` writes what the `archive` skill writes into `<folder>/.artifacts/sessions/`, and `POST /api/sessions/delete` deletes as `sessions rm --yes` does and refuses a running session; archive takes `{ "id", "agent", "side"?, "under" }` (`under`: the workspace folder, absolute), delete `{ "id", "agent", "side"? }`, and both run in a process of their own, since they ask the other side. Each takes a JSON body (`{ "profile": "<name>" }` for the first two of the table), with the token in the `x-dotagents-token` header (never in the address); a GET there answers 405, an unknown profile 404. The table lists the first three:
 
 | Action | Does |
 |---|---|

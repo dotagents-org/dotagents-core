@@ -14,6 +14,7 @@
 | Request | Answers |
 |---|---|
 | `GET /api/usage` | The data below, as JSON. |
+| `GET /api/sessions?under=<folder>` or `?all=1` | `{ "apiVersion": 3, "sessions": [...], "warnings": [...] }`: the Claude Code and Codex sessions started inside the absolute folder `under`, or of every project, on both sides, newest first. Each session is the object `dotagents sessions --json` prints (`id`, `agent`, `side`, `title`, `cwd`, `started`, `ended`, `bytes`, `accounts`, `shared`, `running`, `file`); `warnings` are what the listing could not read. 400 without one of the two, or with an `under` that is not an absolute existing folder. The other side is read through the peer, which can take seconds, and its sessions count as running by their last write alone, as in `sessions --json`. It does not wait for a switch or a refresh: the listing runs in a process of its own, so a slow or silent other side never holds up the usage, the events or the actions. A server that predates it answers 404. |
 | `GET /api/events` | A `text/event-stream` of the same data. It sends `retry: 3000`, then one `event: usage` with `data:` the JSON at once, then another whenever something other than `generatedAt` changes (checked every 2 seconds), and a `: keepalive` comment every 15 seconds. |
 
 Every answer and every event starts with `"apiVersion"` (see [The version rule](#the-version-rule)). When the data can't be read (a state file being written, a bad one), the answer is `{ "apiVersion": 3, "error": "<why>" }` and the server keeps running; the next read tries again.
@@ -73,7 +74,7 @@ A profile:
 | `activity` | `{ working, waiting }`: the profile's running sessions, for a Claude profile whose login Claude Code is using, both sides counted. |
 | `error` | Why the last live ask failed; the numbers shown are older than it. |
 
-Nothing in the answer carries a token, an account id or the ChatGPT user id.
+Nothing in the usage answer carries a token, an account id or the ChatGPT user id. `GET /api/sessions` does carry accounts: each session's `accounts` has the Claude account uuid or ChatGPT user id that ran it, and a `label` that may hold an email (`work (me@example.com)`), as `dotagents sessions --json` prints them. That is acceptable for the same reason the rest of the API is: it answers only on `127.0.0.1`, to its own Host, with the token. No token or credential is in it.
 
 `current` is `{ "claude": { "profile", "state" } }` and, only when there is at least one ChatGPT profile, `"chatgpt"` with the same shape. Each provider picks the profile in a slot with the most urgent avatar state. When the states tie, the profile in this side's slot wins. With no profile of the provider in a slot, `profile` is the brand `"dotagents"`, in the most urgent state among all of that provider's profiles (`asleep` with none).
 
@@ -86,6 +87,13 @@ Nothing in the answer carries a token, an account id or the ChatGPT user id.
 | `switch` | `{ "profile": "<name>", "side"?: "<side>" }` | [`switch`](commands.md#dotagents-switch) to the profile, Claude or Codex alike (its provider picks the slot). Without `side`, on both sides; with this side's name, `--here`; with the other side's name, only there, by running `dotagents switch <name> --here` on it. | 200 `now <name>` (`<side>: <name>` for the other side), with `next` when a slot changed: what to do after it, the line the `switch` command ends with (Claude's open conversations go on after `continue`; Codex sessions already open keep the old account until restarted); 404 `no such profile` or `no such side`; 502 with what failed (on the other side, why that side couldn't), and `next` when this side's slot changed before the other side failed; 409 when the switch itself refuses (the slot holds an account no profile knows, say). |
 | `desktop` | `{ "profile": "<name>" }` | Opens the profile's Desktop app (Windows): Claude Desktop for a Claude profile, the ChatGPT app for a ChatGPT one. | 200; 404 `no such profile`; 409 when it can't open. |
 | `refresh` | `{}` | Runs a usage update for both providers, subject to the normal interval and error backoff. | 200; 502 with each failure as `<target>: <why>`. |
+
+Two more act on one session, each `{ "id": "<session id>", "agent": "claude" | "codex", "side"?: "<side>", ... }`, `id` the UUID and `side` the name the list gives. The same conversation can be on both sides: without a `side` it answers 409 for both actions, and with one only that side's copy is used. They answer `{ "apiVersion": 3, "ok": <bool>, ... }`; 400 for an `id`, `agent` or `under` that is not what it should be, 404 `no such session`. They do not wait for the queue of the switch and the refresh, and they run in a process of their own, as the listing does.
+
+| Action | Body | Does | Answers |
+|---|---|---|---|
+| `sessions/archive` | `{ "id", "agent", "side"?, "under": "<absolute folder>" }` | Writes what the [`archive` skill](skills.md) writes for the session into `<under>/.artifacts/sessions/`, created when missing; a session of the other side is read through the peer path, and its Claude account names come from that side's folder. A Codex session is named after this side's usage records only. Archiving again overwrites. | 200 with `path`, the file written; 409 with the script's own error. |
+| `sessions/delete` | `{ "id", "agent", "side"? }` | Deletes the session as `sessions rm --yes` does, with everything its agent keeps for it. | 200; 409 `<id8> is still running` or `may still be open`, with `close it first` or `confirm in a terminal to delete it` (nobody is asked here, so such a session is never deleted), or when the same conversation is on both sides and no `side` was given. Both actions also answer 409 when it is the archive script that refuses (its own error), and 500 when the work itself fails. |
 
 The other side's switch needs a dotagents there that knows the profile: a ChatGPT profile switched on a side whose dotagents is older, or without that profile, answers 502 with that side's own message.
 
