@@ -85,12 +85,21 @@ export function wslDistroArgs(home = loadMachine().peer?.home ?? ""): string[] {
   return distro ? ["-d", distro] : [];
 }
 
-// Runs a command in a shell on the other side: from Windows, an interactive login bash in WSL (where
-// nvm puts its Node); from WSL, PowerShell in C:. What doctor and the like need, not the switch.
+// How to start a shell line on the other side of the machine: from Windows, an interactive login
+// bash in WSL (-i too: a login shell alone skips ~/.bashrc, where nvm puts its Node on the PATH,
+// and the distro's own Node may be too old to run dotagents); from WSL, PowerShell in C: (cwd), since
+// a Windows program can't start in a folder it reaches only through \\wsl.localhost. Every command
+// that runs dotagents or a tool over there builds it here, so a fix reaches all of them.
+export function peerInvocation(line: string, peerHome?: string, platform: NodeJS.Platform = process.platform): { command: string; args: string[]; cwd?: string } {
+  return platform === "win32"
+    ? { command: "wsl.exe", args: [...wslDistroArgs(peerHome), "-e", "bash", "-lic", line] }
+    : { command: "powershell.exe", args: ["-NoProfile", "-Command", line], cwd: "/mnt/c" };
+}
+
+// Runs a command in a shell on the other side. What doctor and the like need, not the switch.
 export function runOnPeer(line: string, peerHome?: string) {
-  return process.platform === "win32"
-    ? spawnSync("wsl.exe", [...wslDistroArgs(peerHome), "-e", "bash", "-lic", line], { encoding: "utf8", timeout: 60_000, windowsHide: true })
-    : spawnSync("powershell.exe", ["-NoProfile", "-Command", line], { encoding: "utf8", timeout: 60_000, cwd: "/mnt/c" });
+  const { command, args, cwd } = peerInvocation(line, peerHome);
+  return spawnSync(command, args, { encoding: "utf8", timeout: 60_000, windowsHide: true, cwd });
 }
 
 // The line that asks the other side for an agent's version, from the PATH's absolute folders only:
