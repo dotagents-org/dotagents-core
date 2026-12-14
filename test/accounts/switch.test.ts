@@ -11,12 +11,13 @@ import { test, type TestContext } from "node:test";
 import { saveMachine, saveProfile } from "../../core/machine/machine-state.ts";
 import { loginProfile } from "../../core/accounts/login.ts";
 import { recordHistory, spendReport } from "../../core/accounts/spend.ts";
-import { type PeerSwitch, peerFailure, peerSwitch, slotChanged, switchProfile } from "../../core/accounts/switch.ts";
+import { type PeerSwitch, type SlotWrittenError, peerFailure, peerSwitch, slotChanged, switchProfile } from "../../core/accounts/switch.ts";
 import { verifyLogins } from "../../core/accounts/profiles.ts";
 import type { ClaudeLogin } from "../../core/accounts/providers/claude.ts";
 import { loginMark, slotProfile } from "../../core/accounts/providers/claude-store.ts";
 import { state } from "../../core/state.ts";
 import { REPO, quiet } from "../helpers.ts";
+import { captureAsync, setRenderer } from "../../core/output/output.ts";
 
 function machine(t: TestContext) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "dotagents-switch-"));
@@ -400,4 +401,70 @@ test("the other side is never switched by name alone: an account to check it by 
     assert.deepEqual([answer?.ok, answer?.changed], [false, false], String(expect));
     assert.match(answer!.detail, /can't tell which account work holds here/);
   }
+});
+
+// What the start API tells the sessions from a switch: whether a slot changed. A vault updated with a
+// renewed login is no switch.
+const next = (r: { slotChanged: boolean; otherChanged: boolean }) => r.slotChanged || r.otherChanged;
+
+// work is in the slot and saved, personal only saved: the starting point of the cases below.
+async function twoProfiles(t: TestContext) {
+  const home = machine(t);
+  login(path.join(home, ".claude"), path.join(home, ".claude.json"), "uuid-work", "work1");
+  login(path.join(home, ".claude-personal"), path.join(home, ".claude-personal", ".claude.json"), "uuid-personal", "personal1");
+  quiet();
+  await switchProfile({ save: "work", peer: noPeer });
+  return home;
+}
+
+type Peer = ReturnType<PeerSwitch>;
+const cases: { label: string; name: string; peer: Peer; here?: boolean; dryRun?: boolean; next: boolean }[] = [
+  { label: "this side's slot written, no peer", name: "personal", peer: null, next: true },
+  { label: "this side's slot written, here", name: "personal", peer: { ok: true, detail: "", changed: false }, here: true, next: true },
+  { label: "already in the slot, no peer", name: "work", peer: null, next: false },
+  { label: "already in the slot, here", name: "work", peer: { ok: true, detail: "", changed: true }, here: true, next: false },
+  { label: "already in the slot, dry run", name: "work", peer: { ok: true, detail: "", changed: true }, dryRun: true, next: false },
+  { label: "dry run over a slot to write", name: "personal", peer: { ok: true, detail: "", changed: true }, dryRun: true, next: false },
+  { label: "other side ok and changed", name: "work", peer: { ok: true, detail: "", changed: true }, next: true },
+  { label: "other side ok and unchanged", name: "work", peer: { ok: true, detail: "", changed: false }, next: false },
+  { label: "other side ok, changed unknown", name: "work", peer: { ok: true, detail: "" }, next: true },
+  { label: "other side failed after its slot changed", name: "work", peer: { ok: false, detail: "x", changed: true }, next: true },
+  { label: "other side failed, slot unchanged", name: "work", peer: { ok: false, detail: "x", changed: false }, next: false },
+  { label: "other side failed, changed unknown", name: "work", peer: { ok: false, detail: "x" }, next: false },
+  { label: "slot written and the other side unchanged", name: "personal", peer: { ok: true, detail: "", changed: false }, next: true },
+];
+
+for (const c of cases) {
+  test(`the switch tells whether a slot changed: ${c.label}`, async (t) => {
+    await twoProfiles(t);
+    quiet({ dryRun: c.dryRun });
+    assert.equal(next(await switchProfile({ name: c.name, here: c.here, peer: () => c.peer })), c.next);
+  });
+}
+
+test("--save changes no slot, even though it may update the vault", async (t) => {
+  const home = await twoProfiles(t);
+  login(path.join(home, ".claude"), path.join(home, ".claude.json"), "uuid-work", "work2");
+  quiet();
+  let result!: Awaited<ReturnType<typeof switchProfile>>;
+  const events = await captureAsync(async () => void (result = await switchProfile({ save: "work", peer: () => ({ ok: true, detail: "", changed: true }) })));
+  assert.ok(events.some((e) => e.kind === "result" && e.status === "updated"), "the vault was updated");
+  assert.equal(next(result), false);
+});
+
+test("a step failing after the slot was written, past the write itself, says so on the error", async (t) => {
+  const home = await twoProfiles(t);
+  // personal's login is marked refused, so the switch warns after writing the slot; drawing the warning fails.
+  fs.mkdirSync(path.join(home, "state", "usage"), { recursive: true });
+  fs.writeFileSync(path.join(home, "state", "usage", "personal.json"), JSON.stringify({ refused: loginMark(creds("personal1")) }));
+  quiet();
+  setRenderer((e) => {
+    if (e.kind === "warning") throw new Error("cannot draw");
+  });
+  await assert.rejects(switchProfile({ name: "personal", peer: () => null }), (err: SlotWrittenError) => {
+    assert.match(err.message, /cannot draw/);
+    assert.equal(err.slotChanged, true);
+    return true;
+  });
+  assert.equal(slotToken(home), "rt-personal1");
 });

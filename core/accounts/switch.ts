@@ -67,37 +67,77 @@ export function saveToVault(provider: Provider, name: string, login: Login) {
   report(known ? "updated" : "created", dir, `${name}'s login`);
 }
 
+// An error from a step after the slot was written says so, so the caller can tell the slot changed
+// without reading the report lines.
+export type SlotWrittenError = Error & { slotChanged?: true };
+const markSlotChanged = (err: unknown) => {
+  if (err instanceof Error) (err as SlotWrittenError).slotChanged = true;
+  return err;
+};
+
 // Puts a profile's login in the slot and says so: the provider writes and checks it, under the
-// agent's own lock if it has one.
+// agent's own lock if it has one. Returns whether the slot was written (a dry run writes nothing).
 export function putInSlot(provider: Provider, name: string, login: Login, options: SwitchOptions) {
   section("Slot");
-  if (state.dryRun) return report("would update", provider.slotPath(), provider.slotDetail(name, login));
+  if (state.dryRun) {
+    report("would update", provider.slotPath(), provider.slotDetail(name, login));
+    return false;
+  }
   provider.writeSlot(name, login, options);
   report("updated", provider.slotPath(), `now ${provider.slotDetail(name, login)}`);
-  provider.afterSlotWrite?.(name, login, options);
+  try {
+    provider.afterSlotWrite?.(name, login, options);
+  } catch (err) {
+    throw markSlotChanged(err);
+  }
+  return true;
 }
 
 // expect: the account the profile must hold here (the other side's switch passes it), refused otherwise.
 export type SwitchArgs = SwitchOptions & { name?: string; save?: string; here?: boolean; expect?: string; peer?: PeerSwitch };
 
+// What a switch changed, for a caller that acts on it (the start API tells the sessions to restart):
+// this side's slot, and the other side's, whether or not its switch then failed. A vault updated with
+// a renewed login is no switch. A step that throws after the slot was written says so on the error
+// (SlotWrittenError).
+export type SwitchResult = { slotChanged: boolean; otherChanged: boolean };
+
 // The profile's provider picks the slot: a switch touches only that provider's. A name no profile
 // has goes to the first provider, which says there is no such profile.
-export async function switchProfile({ name, save, here = false, expect, peer = peerSwitch, ...options }: SwitchArgs) {
+export async function switchProfile({ name, save, here = false, expect, peer = peerSwitch, ...options }: SwitchArgs): Promise<SwitchResult> {
   const profile = loadProfiles().find((p) => p.name === (name ?? save));
   const provider = profile ? providerFor(profile) : providers()[0];
-  const switched = await withLoginLock(() => switchHere(provider, name, save, options, expect));
-  if (!switched || here || state.dryRun) return;
-  // The same name may be another account's profile there: it checks the account
-  const other = peer(switched.name, switched.account);
-  if (!other) return;
-  section("Other side");
-  report(other.ok ? (other.changed === false ? "ok" : "updated") : "failed", "switch", other.detail);
-  // Its slot changed before it failed: the sessions there keep the old account all the same
-  if (!other.ok && other.changed) report("updated", "switch", `the other side's slot holds ${switched.name}`);
+  let written = false;
+  let switched: ReturnType<typeof switchHere>;
+  try {
+    // The lock's own release can throw after the slot was written, so what was written is kept here
+    switched = await withLoginLock(() => {
+      const done = switchHere(provider, name, save, options, expect);
+      written = done?.slotChanged ?? false;
+      return done;
+    });
+  } catch (err) {
+    throw written ? markSlotChanged(err) : err;
+  }
+  const result = { slotChanged: written, otherChanged: false };
+  if (!switched || here || state.dryRun) return result;
+  try {
+    // The same name may be another account's profile there: it checks the account
+    const other = peer(switched.name, switched.account);
+    if (!other) return result;
+    section("Other side");
+    report(other.ok ? (other.changed === false ? "ok" : "updated") : "failed", "switch", other.detail);
+    // Its slot changed before it failed: the sessions there keep the old account all the same
+    if (!other.ok && other.changed) report("updated", "switch", `the other side's slot holds ${switched.name}`);
+    result.otherChanged = other.ok ? other.changed !== false : !!other.changed;
+    return result;
+  } catch (err) {
+    throw written ? markSlotChanged(err) : err;
+  }
 }
 
 // The switch on this side, under the lock: the profile and login selected, or null after a --save.
-export function switchHere(provider: Provider, name: string | undefined, save: string | undefined, options: SwitchOptions = {}, expect?: string): { name: string; account: string } | null {
+export function switchHere(provider: Provider, name: string | undefined, save: string | undefined, options: SwitchOptions = {}, expect?: string): { name: string; account: string; slotChanged: boolean } | null {
   options = provider.switchOptions?.(options) ?? options;
   const find = (n: string): Profile => {
     const p = provider.profiles().find((x) => x.name === n);
@@ -125,6 +165,7 @@ export function switchHere(provider: Provider, name: string | undefined, save: s
   if (!wanted) throw new Error(provider.noSavedLogin(name));
   if (expect && wanted.id !== expect) throw new Error(`${name} on ${sideName()} holds another ${provider.labels.account} account than ${name} on the other side; give the profiles of one account the same name on both sides`);
   const slot = provider.slot();
+  let written = false;
   // Already there: nothing to write.
   if (slot && provider.beforeLeave(slot, wanted, name, ctx)) {
     section("Slot");
@@ -132,8 +173,12 @@ export function switchHere(provider: Provider, name: string | undefined, save: s
     provider.afterAlready?.(name, slot);
   } else {
     provider.beforePut?.(name, wanted, ctx);
-    putInSlot(provider, name, wanted, options);
+    written = putInSlot(provider, name, wanted, options);
   }
-  if (provider.refused(target)) checkWarn(`${name}'s login was refused by ${provider.labels.company}`, renewHint(name));
-  return { name, account: wanted.id };
+  try {
+    if (provider.refused(target)) checkWarn(`${name}'s login was refused by ${provider.labels.company}`, renewHint(name));
+  } catch (err) {
+    throw written ? markSlotChanged(err) : err;
+  }
+  return { name, account: wanted.id, slotChanged: written };
 }

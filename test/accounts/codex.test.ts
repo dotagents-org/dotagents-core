@@ -16,8 +16,9 @@ import { loadProfiles, saveMachine, saveProfile, sideName } from "../../core/mac
 import { setUpProfile, verifyLogins, verifyProfiles } from "../../core/accounts/profiles.ts";
 import { state } from "../../core/state.ts";
 import { loginProfile } from "../../core/accounts/login.ts";
-import { type PeerSwitch, switchProfile } from "../../core/accounts/switch.ts";
+import { type PeerSwitch, type SlotWrittenError, switchProfile } from "../../core/accounts/switch.ts";
 import { REPO, quiet } from "../helpers.ts";
+import { captureAsync } from "../../core/output/output.ts";
 
 function machine(t: TestContext) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "dotagents-codex-"));
@@ -498,4 +499,31 @@ test("login --all goes on to ChatGPT when Claude's sign-in fails, and says so at
     /providers? could not sign in: .*claude browser failed/,
   );
   assert.equal(vaultToken(home, "hopper"), "rt-hopper1", "ChatGPT's login was still taken, after Claude's failure");
+});
+
+test("a renewed login saved back to the vault, with the profile already in the slot, is no slot change", async (t) => {
+  const home = machine(t);
+  const { codex } = await twoSaved(home);
+  signIn(home, auth("user-dijkstra", "dijkstra2", { refreshed: "2026-11-15T11:00:00Z" }));
+  quiet();
+  let result!: Awaited<ReturnType<typeof switchProfile>>;
+  const events = await captureAsync(async () => void (result = await switchProfile({ name: "dijkstra", peer: () => null, codex })));
+  assert.equal(vaultToken(home, "dijkstra"), "rt-dijkstra2");
+  assert.ok(events.some((e) => e.kind === "result" && e.status === "updated"), "the vault was updated");
+  assert.deepEqual(result, { slotChanged: false, otherChanged: false });
+});
+
+test("a step failing after the slot was written says so on the error", async (t) => {
+  const home = machine(t);
+  const { codex } = await twoSaved(home);
+  quiet();
+  const daemon = () => {
+    throw new Error("daemon down");
+  };
+  await assert.rejects(switchProfile({ name: "hopper", peer: () => null, codex: { ...codex, daemon } }), (err: SlotWrittenError) => {
+    assert.match(err.message, /daemon down/);
+    assert.equal(err.slotChanged, true);
+    return true;
+  });
+  assert.equal(slotToken(home), "rt-hopper1");
 });

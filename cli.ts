@@ -28,7 +28,7 @@ import { startAnswer, watchPeer } from "./core/accounts/snapshot.ts";
 import { openDesktop } from "./core/machine/desktop.ts";
 import { forgetServer, liveServer, loadMachine, loadProfiles, recordServer, sideName, type Profile } from "./core/machine/machine-state.ts";
 import { launcherDir } from "./core/accounts/profiles.ts";
-import { peerSwitch, switchProfile } from "./core/accounts/switch.ts";
+import { type SlotWrittenError, type SwitchResult, peerSwitch, switchProfile } from "./core/accounts/switch.ts";
 import { ASK_EVERY_MS, providerFor } from "./core/accounts/providers.ts";
 import { refreshUsage } from "./core/accounts/usage-refresh.ts";
 import { untrack, workspaces } from "./surfaces/cli/workspace/workspaces.ts";
@@ -77,19 +77,18 @@ async function switchAction(body: unknown, oneAtATime: Serial): Promise<Action> 
     return { status: other.ok ? 200 : 502, body: { ok: other.ok, detail: other.detail, ...(other.changed ? { next } : {}) } };
   }
   try {
-    const events = await oneAtATime(() => captureAsync(() => switchProfile({ name, here: side !== undefined })));
+    let result: SwitchResult | undefined;
+    const events = await oneAtATime(() => captureAsync(async () => void (result = await switchProfile({ name, here: side !== undefined }))));
     const failed = events.filter((e) => e.kind === "result" && e.status === "failed");
     // As the switch command: next only when a slot changed, even when the other side then failed,
     // since the sessions on the side that changed still keep the old account
-    // A slot written says "now <profile>"; a vault updated with a renewed login is no switch
-    const changed = events.some((e) => e.kind === "result" && e.status === "updated" && (e.detail.startsWith("now ") || e.target === "switch")) ? { next } : {};
+    const changed = result?.slotChanged || result?.otherChanged ? { next } : {};
     if (failed.length) return { status: 502, body: { ok: false, detail: failed.map((e) => ("detail" in e ? e.detail : "")).join("; "), ...changed } };
     return { status: 200, body: { ok: true, detail: `now ${name}`, ...changed } };
   } catch (err) {
     log("core", "error", "start switch", err as Error);
     // A slot written before the step that threw: the sessions on it keep the old account all the same
-    const written = (err as Error & { events?: { kind: string; status?: string; detail?: string }[] }).events?.some((e) => e.kind === "result" && e.status === "updated" && (e.detail ?? "").startsWith("now "));
-    return { status: 409, body: { ok: false, detail: (err as Error).message, ...(written ? { next } : {}) } };
+    return { status: 409, body: { ok: false, detail: (err as Error).message, ...((err as SlotWrittenError).slotChanged ? { next } : {}) } };
   }
 }
 
