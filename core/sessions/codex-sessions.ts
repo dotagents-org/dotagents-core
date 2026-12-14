@@ -182,8 +182,9 @@ export function codexRunning(s: Pick<Session, "id" | "file" | "mtime">, here: bo
 // The rollouts of a conversation's subagents, and of theirs, in a Codex folder: each names its
 // parent in its first line. live: in sessions/, which the archive can read; archived: those Codex
 // itself archived (archived_sessions/*.jsonl.zst), which codex delete takes all the same.
-// Every rollout file of a Codex folder: sessions/YYYY/MM/DD/rollout-*.jsonl.
-function rolloutFiles(home: string) {
+// Every rollout file of a Codex folder: sessions/YYYY/MM/DD/rollout-*.jsonl. complete: false when a
+// folder couldn't be read for a reason other than being absent, so the inventory may be missing files.
+export function rolloutFiles(home: string) {
   const files: string[] = [];
   let complete = true;
   const walk = (at: string, depth: number) => {

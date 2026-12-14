@@ -15,7 +15,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { costOf, type Tokens } from "./prices.ts";
 import { configDirs, type ConfigDir } from "../sessions/sessions.ts";
-import { codexDirs } from "../sessions/codex-sessions.ts";
+import { codexDirs, rolloutFiles } from "../sessions/codex-sessions.ts";
 import type { UsageWindow } from "./usage.ts";
 
 export { type Point, historyFile, readHistory, recordHistory } from "./usage-history.ts";
@@ -206,21 +206,14 @@ function readRollout(file: string, since: number, seen: Set<string>): Spend[] {
 export function readCodexSpend(since: number, homes: string[]): Spend[] {
   const seen = new Set<string>();
   const out: Spend[] = [];
-  const walk = (dir: string, depth: number) => {
-    for (const name of readdirOr(dir)) {
-      const full = path.join(dir, name);
-      if (depth < 3) walk(full, depth + 1);
-      else if (/^rollout-.*\.jsonl$/.test(name)) {
-        try {
-          if (fs.statSync(full).mtimeMs >= since) out.push(...readRollout(full, since, seen));
-        } catch {
-          // gone meanwhile
-        }
+  for (const home of homes) {
+    for (const full of rolloutFiles(home).files) {
+      try {
+        if (fs.statSync(full).mtimeMs >= since) out.push(...readRollout(full, since, seen));
+      } catch {
+        // gone meanwhile
       }
     }
-  };
-  for (const home of homes) {
-    walk(path.join(home, "sessions"), 0);
     // What Codex's /archive moved: the same conversations, whose spend in the window still counts
     const archived = path.join(home, "archived_sessions");
     for (const name of readdirOr(archived)) {
