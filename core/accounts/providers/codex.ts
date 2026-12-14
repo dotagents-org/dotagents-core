@@ -156,7 +156,7 @@ export const codexSignIn: CodexSignIn = (home) => {
 const codex: Provider = {
   id: "chatgpt",
   labels: LABELS.chatgpt,
-  cli: { command: "codex", version: /^codex-cli \d+\.\d+/, install: "install Codex: npm install -g @openai/codex" },
+  cli: { command: "codex", version: /^codex-cli \d+\.\d+/, install: "install Codex: https://developers.openai.com/codex/cli" },
   configDir: codexHome,
   desktop: CHATGPT_DESKTOP,
   profiles: codexProfiles,
