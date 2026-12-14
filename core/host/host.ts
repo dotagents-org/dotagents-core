@@ -150,27 +150,36 @@ export class HostRunning extends Error {}
 
 // Two hosts starting at once would each clear what they took for a dead host's socket, the other's
 // among them: on Unix one starts at a time, holding a folder next to the socket while it looks, clears
-// and listens. One left by a host that crashed right there is old and taken over. Named pipes are
-// exclusive by themselves.
+// and listens. One left by a host that crashed right there is old: it is renamed away, which only one
+// host can do, before it is removed. Named pipes are exclusive by themselves.
 async function starting<T>(socketPath: string, run: () => Promise<T>) {
   if (process.platform === "win32") return run();
   const lock = `${socketPath}.lock`;
+  let ours: number;
   for (const deadline = Date.now() + LOCK_WAIT; ; ) {
     try {
       fs.mkdirSync(lock);
+      ours = fs.statSync(lock).ino;
       break;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
       const stat = fs.statSync(lock, { throwIfNoEntry: false });
-      if (stat && Date.now() - stat.mtimeMs > LOCK_WAIT) fs.rmSync(lock, { recursive: true, force: true });
-      else if (Date.now() > deadline) throw new Error(`another host is still starting on ${socketPath}`);
+      if (stat && Date.now() - stat.mtimeMs > LOCK_WAIT) {
+        const old = `${lock}.${process.pid}`;
+        try {
+          fs.renameSync(lock, old);
+          fs.rmSync(old, { recursive: true, force: true });
+        } catch {
+          // another host took it over first
+        }
+      } else if (Date.now() > deadline) throw new Error(`another host is still starting on ${socketPath}`);
       else await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
   try {
     return await run();
   } finally {
-    fs.rmSync(lock, { recursive: true, force: true });
+    if (fs.statSync(lock, { throwIfNoEntry: false })?.ino === ours) fs.rmSync(lock, { recursive: true, force: true });
   }
 }
 
@@ -395,8 +404,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     for (const timer of timers.values()) clearTimeout(timer);
     for (const s of [...sessions.values()]) stop(s.owner, s.id);
     for (const client of clients) client.channel.destroy();
-    await new Promise((resolve) => server.close(resolve));
-    if (process.platform !== "win32") fs.rmSync(socketPath, { force: true });
+    await new Promise((resolve) => server.close(resolve)); // which takes its socket away, on Unix
     onExit();
   }
 

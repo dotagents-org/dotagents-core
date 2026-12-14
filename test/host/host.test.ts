@@ -89,6 +89,17 @@ test("the host greets a client with its version and capabilities, and refuses an
   a.channel.close();
 });
 
+test("a start left behind by a host that crashed is taken over by one of two hosts, and goes away", { skip: process.platform === "win32" }, async () => {
+  const socketPath = testSocket(tmp());
+  fs.mkdirSync(socketPath + ".lock");
+  const old = new Date(Date.now() - 20 * 1000);
+  fs.utimesSync(socketPath + ".lock", old, old);
+  const results = await Promise.allSettled([0, 1].map(() => createHost({ pty: fakePty(), socketPath, grace: 1000 })));
+  assert.deepEqual(results.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
+  assert.equal(fs.existsSync(socketPath + ".lock"), false);
+  assert.deepEqual(fs.readdirSync(path.dirname(socketPath)).filter((f) => f.includes(".lock")), []);
+});
+
 test("a connection greets once: a second greeting is refused, and its owner can't change under its sessions", async () => {
   const pty = fakePty();
   const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000 });
