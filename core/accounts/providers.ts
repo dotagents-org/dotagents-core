@@ -11,7 +11,7 @@
 // machine-state, output). This file's types, and provider-labels, import no provider.
 
 import type { DesktopApp } from "../machine/desktop.ts";
-import { type Profile, type ProviderId, loadProfiles } from "../machine/machine-state.ts";
+import { type Profile, type ProviderId, loadProfiles, providerOf } from "../machine/machine-state.ts";
 import type { Labels } from "./provider-labels.ts";
 import type { Fetcher } from "./providers/claude-usage.ts";
 import claude from "./providers/claude.ts";
@@ -179,14 +179,14 @@ export function providerById(id: string): Provider {
 
 // The provider that holds a profile's account; a profile of a provider that is off is refused.
 export function providerFor(p: Profile): Provider {
-  const id = p.provider ?? "claude";
+  const id = providerOf(p);
   const found = PROVIDERS.find((x) => x.id === id);
   if (!found) throw new Error(`${p.name} is a ${id} profile, and ${id} accounts are turned off in this dotagents`);
   return found;
 }
 
 // Every profile whose provider is on: what the lists and the loops over profiles use.
-export const activeProfiles = (): Profile[] => loadProfiles().filter((p) => PROVIDERS.some((x) => x.id === (p.provider ?? "claude")));
+export const activeProfiles = (): Profile[] => loadProfiles().filter((p) => PROVIDERS.some((x) => x.id === providerOf(p)));
 
 // The profiles as the listings show them, like usage: by provider, in the providers' order, and
 // within each the one in this side's slot first, the rest in the order of profiles.json.

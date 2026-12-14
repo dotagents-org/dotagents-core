@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import { type Activity, signedIn, stateFile } from "../claude-code.ts";
 import { LABELS } from "./provider-labels.ts";
-import type { ProviderId } from "../machine/machine-state.ts";
+import { type ProviderId, providerOf } from "../machine/machine-state.ts";
 import type { Role } from "../output/theme.ts";
 
 export type UsageWindow = {
@@ -253,7 +253,7 @@ const pctSegment = (pct: number, role: Role): Segment => ({ text: `${String(pct)
 
 // What a profile without numbers says.
 function stateNote(a: ProfileUsage) {
-  if (a.state === "not-signed-in") return LABELS[a.provider ?? "claude"].noLogin(a.name);
+  if (a.state === "not-signed-in") return LABELS[providerOf(a)].noLogin(a.name);
   if (a.state === "no-data") return `no data yet, run: dotagents usage --refresh${a.error ? ` (last try: ${a.error})` : ""}`;
   if (a.state === "other-account") return `the cache is another account's, run: dotagents usage --refresh${a.error ? ` (last try: ${a.error})` : ""}`;
   return null;
@@ -271,18 +271,18 @@ export function usageLines(list: ProfileUsage[], now: Date): Line[] {
   const labelWidth = Math.max(2, ...list.flatMap((a) => a.windows.map((w) => windowLabel(w).length))) + 3;
   const lines: Line[] = [];
   // With both providers in the list, one header line per group.
-  const grouped = new Set(list.map((a) => a.provider ?? "claude")).size > 1;
+  const grouped = new Set(list.map(providerOf)).size > 1;
   let group: string | null = null;
   for (const a of list) {
     if (lines.length) lines.push([]);
-    if (grouped && group !== (a.provider ?? "claude")) {
-      group = a.provider ?? "claude";
+    if (grouped && group !== providerOf(a)) {
+      group = providerOf(a);
       lines.push([{ text: LABELS[group as ProviderId].account, role: "muted" }], []);
     }
     const stale = a.state === "stale";
     const head: Line = [nameSegment(a)];
     if (a.default) head.push({ text: "  " }, { text: "[default]", role: "muted" });
-    const plan = LABELS[a.provider ?? "claude"].plan(a.plan, a.seat);
+    const plan = LABELS[providerOf(a)].plan(a.plan, a.seat);
     if (plan) head.push({ text: "  " }, { text: plan, role: "muted" });
     const busy = activityText(a.activity);
     if (busy) head.push({ text: "  " }, { text: busy, role: "ok" });

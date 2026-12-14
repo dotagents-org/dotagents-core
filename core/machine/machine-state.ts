@@ -68,7 +68,7 @@ export type ProviderId = "claude" | "chatgpt";
 export type Profile = { name: string; configDir: string; color: string; default?: boolean; provider?: ProviderId };
 
 const PROFILES = { name: "profiles.json", version: 3 };
-export const providerOf = (p: Profile): ProviderId => p.provider ?? "claude";
+export const providerOf = (p: { provider?: ProviderId }): ProviderId => p.provider ?? "claude";
 
 // The colors given to profiles in the order they are added, unless --color picks one. None is
 // near a status color (red, amber, green, blue), which the avatar's dot and the bars use.

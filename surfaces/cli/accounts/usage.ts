@@ -10,6 +10,7 @@ import { badge, colorLevel } from "../../../core/output/theme.ts";
 import { type Ratio, type WindowSpend, spendReport } from "../../../core/accounts/spend.ts";
 import { activeProfiles, providerFor } from "../../../core/accounts/providers.ts";
 import { displayPath } from "../../../core/output/output.ts";
+import { providerOf } from "../../../core/machine/machine-state.ts";
 import { plural, type Command } from "../shared.ts";
 
 const usd = (n: number) => `US$ ${n < 1 ? n.toFixed(3) : n.toFixed(2)}`;
@@ -64,7 +65,7 @@ function paintLine(line: Line) {
 function terminalView(list: ProfileUsage[], now: Date) {
   console.log(`${badge(colorLevel())}  ${ink.bold("usage")}\n`);
   for (const line of usageLines(list, now)) console.log(paintLine(line));
-  console.log(`\n${ink.role("muted")(`${plural(list.length, "profile")}; --refresh asks ${[...new Set(list.map((p) => LABELS[p.provider ?? "claude"].company))].join(" and ")} for fresh numbers`)}`);
+  console.log(`\n${ink.role("muted")(`${plural(list.length, "profile")}; --refresh asks ${[...new Set(list.map((p) => LABELS[providerOf(p)].company))].join(" and ")} for fresh numbers`)}`);
 }
 
 // One line per window, easy to grep: "<profile> <window> <pct> <resets at> fetched <at>", then
