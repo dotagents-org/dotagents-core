@@ -19,6 +19,7 @@ import { type Peer, loadMachine } from "../machine/machine-state.ts";
 import { wslDistroArgs } from "../machine/peer.ts";
 import { report } from "../output/output.ts";
 import { state } from "../state.ts";
+import { HEAD_BYTES, clip, inside, parseLine } from "./jsonl.ts";
 import { RECENT_MS, type Session } from "./session.ts";
 
 export { RECENT_MS, type Session };
@@ -82,24 +83,9 @@ export function runningPids(configDir: string = defaultConfigDir(), running: Pro
 // The sessions this side's Claude Code processes are running, by id.
 export const runningIds = (configDir: string = defaultConfigDir(), running: ProcessProbe = runningProcess) => new Set(runningPids(configDir, running).keys());
 
-const clip = (text: string, max: number) => {
-  const flat = text.split(/\s+/).filter(Boolean).join(" ");
-  const chars = Array.from(flat);
-  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : flat;
-};
-
 // What the list needs from a transcript, without the full parse: only the lines that carry it are
 // read as JSON, so hundreds of long sessions list quickly.
-const HEAD_BYTES = 256 * 1024;
 const NL = 0x0a;
-const parseLine = (text: string): Record<string, any> | null => {
-  try {
-    const obj = JSON.parse(text);
-    return typeof obj === "object" && obj !== null && !Array.isArray(obj) ? obj : null;
-  } catch {
-    return null;
-  }
-};
 
 // Every line of buf holding marker, parsed. A byte search: the transcript is never decoded whole.
 function linesWith(buf: Buffer, marker: string) {
@@ -181,11 +167,6 @@ export const peerRunningLater = (): Promise<Set<string> | null> =>
 // codex: the Codex folders to read; by default both sides', unless dirs names the Claude ones (a test).
 // agent: only that agent's sessions, the other's files never read.
 export type ListOptions = { dirs?: ConfigDir[]; codex?: CodexDir[]; agent?: Session["agent"]; under?: string; now?: number; running?: ProcessProbe; peerRunning?: PeerRunning; warn?: (message: string) => void };
-
-const inside = (child: string, parent: string) => {
-  const rel = path.relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-};
 
 // The name of the folder Claude Code keeps a project's transcripts in: its path, with everything
 // but letters and digits written as "-".

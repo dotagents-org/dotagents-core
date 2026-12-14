@@ -17,6 +17,7 @@ import { peerCodexFolders } from "../accounts/providers/codex-usage.ts";
 import { isWindows } from "../common.ts";
 import { type Peer, loadMachine, sidePeer } from "../machine/machine-state.ts";
 import { pathOnlyEnv, peerAgentLine, runOnPeer } from "../machine/peer.ts";
+import { HEAD_BYTES, clip, inside, parseLine } from "./jsonl.ts";
 import { type Session, RECENT_MS } from "./session.ts";
 
 // A remote Codex folder carries both the peer and the origin used to revalidate it.
@@ -34,23 +35,7 @@ export function codexDirs(side: (peer?: Peer) => string, warn?: (message: string
   return dirs;
 }
 
-const HEAD_BYTES = 256 * 1024;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const parse = (text: string): Record<string, any> | null => {
-  try {
-    const obj = JSON.parse(text);
-    return typeof obj === "object" && obj !== null && !Array.isArray(obj) ? obj : null;
-  } catch {
-    return null;
-  }
-};
-
-const clip = (text: string, max: number) => {
-  const flat = text.split(/\s+/).filter(Boolean).join(" ");
-  const chars = Array.from(flat);
-  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : flat;
-};
 
 // The names Codex gives its conversations: session_index.jsonl, the last line for an id winning.
 function titles(home: string) {
@@ -62,7 +47,7 @@ function titles(home: string) {
     return names;
   }
   for (const line of text.split("\n")) {
-    const o = parse(line);
+    const o = parseLine(line);
     if (o && typeof o.id === "string" && typeof o.thread_name === "string" && o.thread_name) names.set(o.id, o.thread_name);
   }
   return names;
@@ -93,14 +78,14 @@ function ends(file: string) {
 
 function summary(file: string) {
   const { first, prompts, tail } = ends(file);
-  const meta = parse(first.toString("utf8"));
+  const meta = parseLine(first.toString("utf8"));
   const p = meta?.payload;
   if (meta?.type !== "session_meta" || typeof p?.id !== "string" || !ID.test(p.id)) throw new Error("the rollout's first record has no session metadata");
   const parent = p.parent_thread_id ?? p.source?.subagent?.thread_spawn?.parent_thread_id;
   const subagent = Boolean(parent || (p.source && typeof p.source === "object" && "subagent" in p.source));
   let prompt: string | null = null;
   for (const line of prompts.toString("utf8").split("\n")) {
-    const o = parse(line);
+    const o = parseLine(line);
     const p = o?.payload;
     if (o?.type === "response_item" && p?.type === "message" && p.role === "user") {
       const text = (Array.isArray(p.content) ? p.content : []).map((b: any) => (typeof b?.text === "string" ? b.text : "")).join("\n").trim();
@@ -113,7 +98,7 @@ function summary(file: string) {
   // The last activity: the timestamp of the last whole line
   let ended: string | null = null;
   for (const line of tail.toString("utf8").split("\n").reverse()) {
-    const o = parse(line);
+    const o = parseLine(line);
     if (o && typeof o.timestamp === "string") {
       ended = o.timestamp;
       break;
@@ -193,11 +178,6 @@ export function codexRunning(s: Pick<Session, "id" | "file" | "mtime">, here: bo
   const mine = process.env.CODEX_THREAD_ID === s.id;
   return mine || (here && !!open && rolloutOpen(s.file, open)) || now - s.mtime < RECENT_MS;
 }
-
-const inside = (child: string, parent: string) => {
-  const rel = path.relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-};
 
 // The rollouts of a conversation's subagents, and of theirs, in a Codex folder: each names its
 // parent in its first line. live: in sessions/, which the archive can read; archived: those Codex
