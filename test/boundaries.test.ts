@@ -55,15 +55,12 @@ test("core never imports the prompts, which only the command line draws", () => 
 });
 
 // Outside core/accounts/, a provider is reached through core/accounts/providers.ts, never its own files.
-// core/sessions/sessions.ts reads Claude Code's transcripts and sits under the spend, below providers.ts, so it reads
-// Claude's store directly: going through providers.ts would close a cycle.
 test("only core/accounts imports a provider's files", () => {
   const wrong = [path.join(REPO, "cli.ts"), ...sources(path.join(REPO, "core")), ...sources(path.join(REPO, "surfaces"))].flatMap((f) => {
     const rel = path.relative(REPO, f).split(path.sep).join("/");
     if (rel.startsWith("core/accounts/")) return [];
-    // The sessions list reads each agent's own files: Claude Code's accounts, Codex's folders and users
+    // The Codex sessions list reads Codex's own folders and users
     const allowed = (i: string) =>
-      (rel === "core/sessions/sessions.ts" && ["core/accounts/providers/claude-store.ts", "core/accounts/providers/codex-store.ts"].includes(i)) ||
       (rel === "core/sessions/codex-sessions.ts" && ["core/accounts/providers/codex-config.ts", "core/accounts/providers/codex-usage.ts"].includes(i));
     return imports(f).filter((i) => i.startsWith("core/accounts/providers/") && !allowed(i)).map((i) => `${rel} → ${i}`);
   });

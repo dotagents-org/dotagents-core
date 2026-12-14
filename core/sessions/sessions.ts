@@ -11,16 +11,14 @@ import { execFile, spawnSync } from "node:child_process";
 import { logChange } from "../machine/log.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { type AccountLabels, promptText } from "../../skills/archive/scripts/archive-session.ts";
+import { promptText } from "../../skills/archive/scripts/archive-session.ts";
 import { type CodexDelete, type CodexDir, type RolloutProbe, codexDelete, codexDirs, codexNow, listCodexSessions } from "./codex-sessions.ts";
-import { codexAccount, codexProfiles } from "../accounts/providers/codex-store.ts";
-import { type ProcessProbe, defaultConfigDir, runningProcess, signedIn } from "../claude-code.ts";
+import { type ProcessProbe, defaultConfigDir, runningProcess } from "../claude-code.ts";
 import { isWindows } from "../common.ts";
-import { type Peer, claudeProfiles, loadMachine } from "../machine/machine-state.ts";
+import { type Peer, loadMachine } from "../machine/machine-state.ts";
 import { wslDistroArgs } from "../machine/peer.ts";
 import { report } from "../output/output.ts";
 import { state } from "../state.ts";
-import { profileAccount } from "../accounts/providers/claude-store.ts";
 import { RECENT_MS, type Session } from "./session.ts";
 
 export { RECENT_MS, type Session };
@@ -269,38 +267,6 @@ export function listSessions({ dirs, codex, agent, under, now = Date.now(), runn
   // (its title, its cost), so the file's time is not when the work stopped.
   const last = (s: Session) => (s.ended && Date.parse(s.ended)) || s.mtime;
   return list.sort((a, b) => last(b) - last(a));
-}
-
-// How each account is named: its profile and email, from the profiles' saved logins, and the
-// email of the login in this side's slot. Only ids and emails, never a credential.
-export function accountLabels(): AccountLabels {
-  const labels: AccountLabels = new Map();
-  for (const profile of claudeProfiles()) {
-    const account = profileAccount(profile);
-    if (account && !labels.has(account.accountUuid)) labels.set(account.accountUuid, account.email ? `${profile.name} (${account.email})` : profile.name);
-  }
-  const slot = signedIn(defaultConfigDir());
-  if (slot && !labels.has(slot.accountUuid) && slot.email) labels.set(slot.accountUuid, slot.email);
-  // The ChatGPT users a Codex conversation names, by the profile whose saved login is that user
-  for (const profile of codexProfiles()) {
-    const account = codexAccount(profile);
-    if (account && !labels.has(account.user)) labels.set(account.user, account.email ? `${profile.name} (${account.email})` : profile.name);
-  }
-  return labels;
-}
-
-// Each account's profile color, for the lists to paint its name the way every other view does.
-export function accountColors(): Map<string, string> {
-  const colors = new Map<string, string>();
-  for (const profile of claudeProfiles()) {
-    const account = profileAccount(profile);
-    if (account && !colors.has(account.accountUuid)) colors.set(account.accountUuid, profile.color);
-  }
-  for (const profile of codexProfiles()) {
-    const account = codexAccount(profile);
-    if (account && !colors.has(account.user)) colors.set(account.user, profile.color);
-  }
-  return colors;
 }
 
 // What Claude Code keeps for a session: the transcript, its folder (subagents, tool results), its

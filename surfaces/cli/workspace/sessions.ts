@@ -3,9 +3,10 @@
 // says so there; --yes never deletes one. (The archive skill writes a session to .artifacts/sessions/.)
 
 import type { AccountLabels } from "../../../skills/archive/scripts/archive-session.ts";
+import { accountColors, accountLabels } from "../../../core/accounts/account-labels.ts";
 import { UsageError } from "../../../core/common.ts";
 import { checkWarn, displayPath, fancy, finish, header, ink, interactive, line, report, section, tone } from "../../../core/output/output.ts";
-import { RECENT_MS, type Session, accountColors, accountLabels, deleteSession, listSessions, peerRunning, runningIds } from "../../../core/sessions/sessions.ts";
+import { RECENT_MS, type Session, deleteSession, listSessions, peerRunning, runningIds } from "../../../core/sessions/sessions.ts";
 import { state } from "../../../core/state.ts";
 import { plural, type Command, type Context, fitHint, workspaceArg } from "../shared.ts";
 import { loadPrompts } from "../prompts.ts";
