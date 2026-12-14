@@ -7,6 +7,7 @@ import { accountColors, accountLabels } from "../../../core/accounts/account-lab
 import { UsageError } from "../../../core/common.ts";
 import { checkWarn, displayPath, fancy, finish, header, ink, interactive, line, report, section, tone } from "../../../core/output/output.ts";
 import { type Session, deleteSession, listSessions, peerRunning, runningIds, sessionSource, sessionSources } from "../../../core/sessions/sessions.ts";
+import { classifyForRm, keptBecause } from "../../../core/sessions/rm-policy.ts";
 import { sessionRecords } from "../../../core/sessions/session-view.ts";
 import { state } from "../../../core/state.ts";
 import { plural, type Command, type Context, fitHint, workspaceArg } from "../shared.ts";
@@ -130,20 +131,6 @@ async function ask(message: string, initialValue: boolean) {
   return answer;
 }
 
-// A running session goes only when the user says so in a terminal, its Claude Code ended first on
-// this side. --yes doesn't answer this one. What counts as possibly running, and whether a person's
-// word can let one go (Codex's, seen open here, never can: close it first), is each agent's to say.
-// Groups the sessions picked: `doomed` go without a question; `running` need one, of which
-// `askable` can be asked about and `refused` can't (close them first).
-export function classifyForRm(chosen: Session[]) {
-  const sourceOf = (s: Session) => sessionSource(s.agent);
-  const running = chosen.filter((s) => s.running || sourceOf(s).unsure(s));
-  const doomed = chosen.filter((s) => !running.includes(s));
-  const askable = running.filter((s) => sourceOf(s).confirmable(s));
-  const refused = running.filter((s) => !askable.includes(s));
-  return { doomed, running, askable, refused };
-}
-
 // The sessions to delete: the ids given, or the ones picked in a terminal; undefined when there is nothing to pick from.
 async function chooseSessions(ctx: Context): Promise<Session[] | undefined> {
   const { positional } = ctx;
@@ -213,7 +200,7 @@ export const sessionsRm: Command = {
     if (kept.length) section("Plan");
     for (const s of kept) {
       const why = refused.includes(s) ? "close it first" : ask_ ? "kept, as answered" : "confirm in a terminal to delete it";
-      report("skipped", s.file, `${s.id.slice(0, 8)} ${s.running ? "is still running" : "may still be open"}; ${why}`);
+      report("skipped", s.file, `${keptBecause(s)}; ${why}`);
     }
     doomed.push(...alsoRunning);
     if (!doomed.length) return finish();

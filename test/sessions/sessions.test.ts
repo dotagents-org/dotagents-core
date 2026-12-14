@@ -14,7 +14,7 @@ import { type ConfigDir, type Session, deleteSession, fromPeer, listSessions, pa
 test("peer running ids ignore non-id lines and CRLF", () => {
   assert.deepEqual([...parseRunningIds("noise\r\nAAAAAAAA-0000-0000-0000-000000000001\r\n bbbbbbbb-0000-0000-0000-000000000002 \r\n")], ["AAAAAAAA-0000-0000-0000-000000000001", "bbbbbbbb-0000-0000-0000-000000000002"]);
 });
-import { classifyForRm } from "../../surfaces/cli/workspace/sessions.ts";
+import { classifyForRm } from "../../core/sessions/rm-policy.ts";
 import { state } from "../../core/state.ts";
 import { REPO, quiet } from "../helpers.ts";
 
