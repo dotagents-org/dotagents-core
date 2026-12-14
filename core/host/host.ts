@@ -1,11 +1,11 @@
 // The process that owns the agents (ADR 0009): it starts each one in a terminal (a pty), keeps a
 // headless copy of its screen, and outlives the window that asked for it, so an agent keeps working
-// while VS Code reloads and a view picks its screen up again afterwards. With no client connected for
-// the grace period (the window was closed, not reloaded), it stops the agents and exits.
+// while VS Code reloads and a view picks its screen up again afterwards. One runs per side of the
+// machine, for every window: each client names its owner (a window, or a workspace) in its greeting,
+// and sees only that owner's sessions. An owner with no client for the grace period (its window was
+// closed, not reloaded) has its agents stopped; with no session and no client left, the host exits.
 //
-// Clients talk to it over a socket, in lines of JSON. The messages are the ones the sidebar's own
-// host spoke (dotagents-sidebar/src/host/host.js), unchanged: a sidebar reaches this host as it
-// reached that one, by the same socket.
+// Clients talk to it over a socket, in lines of JSON; docs/host-protocol.md is the contract.
 
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -15,10 +15,13 @@ import path from "node:path";
 
 export const GRACE = 60 * 1000;
 
-// The version of the messages between a client and the host. It names the socket, so a client of the
-// same protocol reaches a host another one started, and the agents survive an update, as long as this
-// stays the same. Bump it only for incompatible changes.
-export const PROTOCOL = 1;
+// The version of the messages. A client says which one it speaks in its greeting, and the host
+// refuses one it doesn't, instead of misreading it. Raise it only for a change an older client or host
+// would misread.
+export const PROTOCOL = 2;
+
+// What this host can do beyond the protocol's messages, so a client can ask before relying on it.
+export const CAPABILITIES = ["owners", "snapshot-scrollback"];
 
 export type PtyProcess = {
   write(data: string): void;
@@ -40,11 +43,12 @@ type Screen = {
 };
 // proc is the running agent's terminal; ended, the terminal of one that exited, still killed when its
 // session closes: on Windows ConPTY holds on to it until then.
-type Session = { proc: PtyProcess | undefined; ended?: PtyProcess; screen: Screen; serializer: { serialize(): string }; exitCode: number | null };
-type Message = { type: string; id: string; [key: string]: any };
+type Session = { owner: string; id: string; proc: PtyProcess | undefined; ended?: PtyProcess; screen: Screen; serializer: { serialize(options?: { scrollback?: number }): string }; exitCode: number | null };
+type Message = { type: string; [key: string]: any };
 type Channel = { send(msg: object): void; close(): void; destroy(): void };
-// While snapshots are being taken, what the client would get waits in the queue of the latest one.
-type Client = { channel: Channel; queues: object[][]; sent: Promise<unknown> };
+// owner is set by the greeting; until then the client can do nothing else. While snapshots are being
+// taken, what the client would get waits in the queue of the latest one.
+type Client = { channel: Channel; owner: string | undefined; queues: object[][]; sent: Promise<unknown> };
 
 const require = createRequire(import.meta.url);
 
@@ -61,17 +65,39 @@ export function loadPty(): Pty {
 // Whoever reaches the socket types into the agents, so it lives in a folder only the user can open.
 export function socketDir(env = process.env) {
   const uid = process.getuid!();
-  const dir = path.join(env.XDG_RUNTIME_DIR || os.tmpdir(), `dotagents-sidebar-${uid}`);
+  const dir = path.join(env.XDG_RUNTIME_DIR || os.tmpdir(), `dotagents-${uid}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0) throw new Error(`${dir} is not private`);
   return dir;
 }
 
-// The socket a key names; the sidebar names its window's host the same way.
-export function socketPath(key: string) {
-  if (process.platform === "win32") return `\\\\.\\pipe\\dotagents-sidebar-${os.userInfo().username}-${key}`;
-  return path.join(socketDir(), `${key}.sock`);
+// This side's host socket: a named pipe on Windows, else a socket in the private folder.
+export function hostSocket(env = process.env) {
+  if (process.platform === "win32") return `\\\\.\\pipe\\dotagents-${os.userInfo().username}-host`;
+  return path.join(socketDir(env), "host.sock");
+}
+
+// Where clients find the running host: <state>/host.json, with its socket, pid, protocol and version.
+export type Endpoint = { socket: string; pid: number; protocol: number; version: string };
+export const endpointFile = (state: string) => path.join(state, "host.json");
+
+export function writeEndpoint(state: string, endpoint: Endpoint) {
+  fs.mkdirSync(state, { recursive: true });
+  const file = endpointFile(state);
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(endpoint, null, 2) + "\n", { mode: 0o600 });
+  fs.renameSync(temp, file);
+}
+
+// Taken away only by the host that wrote it, so a host that gave way never removes a live one's file.
+export function forgetEndpoint(state: string, pid = process.pid) {
+  try {
+    const file = endpointFile(state);
+    if (JSON.parse(fs.readFileSync(file, "utf8")).pid === pid) fs.rmSync(file, { force: true });
+  } catch {
+    // none, or unreadable: nothing of ours
+  }
 }
 
 // Lines of JSON over a socket
@@ -90,7 +116,7 @@ function channel(socket: net.Socket, onMessage: (msg: Message) => void, onClose?
       } catch {
         continue;
       }
-      onMessage(msg);
+      if (msg && typeof msg === "object" && typeof msg.type === "string") onMessage(msg);
     }
   });
   socket.on("error", () => {}); // a closed peer; "close" follows
@@ -115,6 +141,8 @@ export function connect(socketPath: string, onMessage: (msg: Message) => void, o
   });
 }
 
+export class HostRunning extends Error {}
+
 async function listen(server: net.Server, socketPath: string) {
   const once = () =>
     new Promise<void>((resolve, reject) => {
@@ -132,7 +160,7 @@ async function listen(server: net.Server, socketPath: string) {
       (c) => (c.close(), true),
       () => false,
     );
-    if (alive) throw new Error(`a host is already running on ${socketPath}`);
+    if (alive) throw new HostRunning(`a host is already running on ${socketPath}`);
     // Left behind by a host that crashed; anything else in its place is never deleted
     if (process.platform !== "win32" && !fs.lstatSync(socketPath).isSocket()) throw new Error(`${socketPath} exists and is not a socket`);
     fs.unlinkSync(socketPath);
@@ -140,27 +168,32 @@ async function listen(server: net.Server, socketPath: string) {
   }
 }
 
-export async function createHost({ pty, socketPath, grace = GRACE, onExit = () => {}, log = () => {} }: { pty: Pty; socketPath: string; grace?: number; onExit?: () => void; log?: Log }) {
+export async function createHost({ pty, socketPath, version = "0.0.0", grace = GRACE, onExit = () => {}, log = () => {} }: { pty: Pty; socketPath: string; version?: string; grace?: number; onExit?: () => void; log?: Log }) {
   const { Terminal } = require("@xterm/headless");
   const { SerializeAddon } = require("@xterm/addon-serialize");
-  const sessions = new Map<string, Session>();
-  const clients = new Set<Client>(); // while a snapshot is taken, the client's messages wait in its queue
-  let timer: NodeJS.Timeout | undefined;
+  const sessions = new Map<string, Session>(); // by owner and id
+  const clients = new Set<Client>();
+  const timers = new Map<string, NodeJS.Timeout>(); // an owner whose clients all left, until its grace ends
+  let exitTimer: NodeJS.Timeout | undefined;
   let closed = false;
 
-  const broadcast = (msg: object) => {
-    for (const client of clients) client.queues.length ? client.queues.at(-1)!.push(msg) : client.channel.send(msg);
+  const key = (owner: string, id: string) => `${owner}\n${id}`;
+  const ownersClients = (owner: string) => [...clients].filter((c) => c.owner === owner);
+
+  const deliver = (client: Client, msg: object) => (client.queues.length ? client.queues.at(-1)!.push(msg) : client.channel.send(msg));
+  const broadcast = (owner: string, msg: object) => {
+    for (const client of ownersClients(owner)) deliver(client, msg);
   };
 
-  function write(id: string, data: string) {
-    sessions.get(id)!.screen.write(data);
-    broadcast({ type: "output", id, data });
+  function write(session: Session, data: string) {
+    session.screen.write(data);
+    broadcast(session.owner, { type: "output", id: session.id, data });
   }
 
-  function stop(id: string) {
-    const session = sessions.get(id);
+  function stop(owner: string, id: string) {
+    const session = sessions.get(key(owner, id));
     if (!session) return;
-    sessions.delete(id);
+    sessions.delete(key(owner, id));
     const { proc, ended } = session;
     session.proc = undefined;
     proc?.kill();
@@ -172,27 +205,27 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
     session.screen.dispose();
   }
 
-  function create(msg: Message) {
-    stop(msg.id);
+  function create(owner: string, msg: Message) {
+    stop(owner, msg.id);
     const screen: Screen = new Terminal({ cols: msg.cols, rows: msg.rows, scrollback: msg.scrollback, allowProposedApi: true });
     const serializer = new SerializeAddon();
     screen.loadAddon(serializer);
-    const session: Session = { proc: undefined, screen, serializer, exitCode: null };
-    sessions.set(msg.id, session);
+    const session: Session = { owner, id: msg.id, proc: undefined, screen, serializer, exitCode: null };
+    sessions.set(key(owner, msg.id), session);
     let proc: PtyProcess;
     try {
       proc = pty.spawn(msg.file, msg.args, { name: "xterm-256color", cols: msg.cols, rows: msg.rows, cwd: msg.cwd, env: msg.env });
     } catch (err) {
       const e = err as Error;
       log("error", "spawn", `${msg.file} ${(msg.args || []).join(" ")} in ${msg.cwd}: ${e.stack || e.message}`);
-      write(msg.id, `\r\n${e.message.replace(/\n/g, "\r\n")}\r\n`);
+      write(session, `\r\n${e.message.replace(/\n/g, "\r\n")}\r\n`);
       session.exitCode = -1;
-      broadcast({ type: "exit", id: msg.id, exitCode: -1 });
+      broadcast(owner, { type: "exit", id: msg.id, exitCode: -1 });
       return;
     }
     session.proc = proc;
     proc.onData((data) => {
-      if (session.proc === proc) write(msg.id, data);
+      if (session.proc === proc) write(session, data);
     });
     proc.onExit(({ exitCode }) => {
       if (session.proc !== proc) return;
@@ -200,22 +233,26 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
       // Windows only: elsewhere the pid may already belong to another process
       if (process.platform === "win32") session.ended = proc;
       session.exitCode = exitCode;
-      broadcast({ type: "exit", id: msg.id, exitCode });
+      broadcast(owner, { type: "exit", id: msg.id, exitCode });
     });
   }
 
-  // Every screen as it is now. The client's other messages wait, so output that arrives meanwhile
-  // reaches it after the snapshot, once. Snapshots asked for together are sent in order; what arrived
-  // between two of them is in the later one, so only the latest one's queue is sent after it.
-  function snapshot(client: Client) {
+  // The owner's screens as they are now, each with at most `scrollback` lines above it when asked. The
+  // client's other messages wait, so output that arrives meanwhile reaches it after the snapshot, once.
+  // Snapshots asked for together are sent in order; what arrived between two of them is in the later
+  // one, so only the latest one's queue is sent after it.
+  function snapshot(client: Client, scrollback: unknown) {
     const queue: object[] = [];
     client.queues.push(queue);
-    const taken = [...sessions].map(
-      ([id, s]) =>
-        new Promise<[string, object]>((resolve) =>
-          s.screen.write("", () => resolve([id, { screen: s.serializer.serialize(), cols: s.screen.cols, rows: s.screen.rows, running: !!s.proc, exitCode: s.exitCode }])),
-        ),
-    );
+    const limit = typeof scrollback === "number" && Number.isInteger(scrollback) && scrollback >= 0 ? { scrollback } : undefined;
+    const taken = [...sessions.values()]
+      .filter((s) => s.owner === client.owner)
+      .map(
+        (s) =>
+          new Promise<[string, object]>((resolve) =>
+            s.screen.write("", () => resolve([s.id, { screen: s.serializer.serialize(limit), cols: s.screen.cols, rows: s.screen.rows, running: !!s.proc, exitCode: s.exitCode }])),
+          ),
+      );
     const all = Promise.all(taken);
     client.sent = client.sent.then(() => all).then((list) => {
       client.channel.send({ type: "snapshot", sessions: Object.fromEntries(list) });
@@ -224,11 +261,28 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
     });
   }
 
+  function refuse(client: Client, reason: string) {
+    client.channel.send({ type: "refused", protocol: PROTOCOL, version, reason });
+    client.channel.close();
+  }
+
+  function hello(client: Client, msg: Message) {
+    if (msg.protocol !== PROTOCOL) return refuse(client, `this host speaks protocol ${PROTOCOL}, not ${msg.protocol}`);
+    if (typeof msg.owner !== "string" || !msg.owner || msg.owner.length > 256) return refuse(client, "the greeting names no owner");
+    client.owner = msg.owner;
+    clearTimeout(timers.get(msg.owner));
+    timers.delete(msg.owner);
+    client.channel.send({ type: "hello", protocol: PROTOCOL, version, capabilities: CAPABILITIES });
+  }
+
   function handle(client: Client, msg: Message) {
-    const session = sessions.get(msg.id);
+    if (msg.type === "hello") return hello(client, msg);
+    const owner = client.owner;
+    if (!owner || typeof msg.id !== "string" && msg.type !== "snapshot") return; // nothing before the greeting
+    const session = sessions.get(key(owner, msg.id));
     switch (msg.type) {
       case "create":
-        create(msg);
+        create(owner, msg);
         break;
       case "input":
         session?.proc?.write(msg.data);
@@ -239,31 +293,54 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
         session.proc?.resize(msg.cols, msg.rows);
         break;
       case "note": // a line from the client, kept on the screen like the agent's output
-        if (session) write(msg.id, msg.data);
+        if (session) write(session, msg.data);
         break;
       case "kill": {
         // stop detaches the screen at once; the client waits for the process to really end.
         const stopped = () => client.channel.send({ type: "stopped", id: msg.id });
         if (session?.proc) session.proc.onExit(stopped);
         else stopped();
-        stop(msg.id);
+        stop(owner, msg.id);
         break;
       }
       case "snapshot":
-        snapshot(client);
+        snapshot(client, msg.scrollback);
         break;
     }
   }
 
+  // An owner with no client left keeps its agents for the grace period, then they stop; the host itself
+  // ends once nothing runs and nobody is connected.
+  function left(owner: string | undefined) {
+    if (closed) return;
+    if (owner && !ownersClients(owner).length) {
+      clearTimeout(timers.get(owner));
+      timers.set(
+        owner,
+        setTimeout(() => {
+          timers.delete(owner);
+          for (const s of [...sessions.values()]) if (s.owner === owner) stop(owner, s.id);
+          idle();
+        }, grace),
+      );
+    }
+    idle();
+  }
+
+  function idle() {
+    clearTimeout(exitTimer);
+    if (!closed && !clients.size && !sessions.size) exitTimer = setTimeout(close, grace);
+  }
+
   const server = net.createServer((socket) => {
-    clearTimeout(timer);
-    const client: Client = { channel: undefined!, queues: [], sent: Promise.resolve() };
+    clearTimeout(exitTimer);
+    const client: Client = { channel: undefined!, owner: undefined, queues: [], sent: Promise.resolve() };
     client.channel = channel(
       socket,
       (msg) => handle(client, msg),
       () => {
         clients.delete(client);
-        if (!clients.size && !closed) timer = setTimeout(close, grace);
+        left(client.owner);
       },
     );
     clients.add(client);
@@ -272,8 +349,9 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
   async function close() {
     if (closed) return;
     closed = true;
-    clearTimeout(timer);
-    for (const id of [...sessions.keys()]) stop(id);
+    clearTimeout(exitTimer);
+    for (const timer of timers.values()) clearTimeout(timer);
+    for (const s of [...sessions.values()]) stop(s.owner, s.id);
     for (const client of clients) client.channel.destroy();
     await new Promise((resolve) => server.close(resolve));
     if (process.platform !== "win32") fs.rmSync(socketPath, { force: true });
@@ -281,6 +359,6 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
   }
 
   await listen(server, socketPath);
-  timer = setTimeout(close, grace); // started, but nobody came
+  idle(); // started, but nobody came
   return { socketPath, close };
 }

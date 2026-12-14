@@ -1,6 +1,5 @@
-// The agents' host (core/host/host.ts), on real sockets in temporary folders: the same cases the
-// sidebar's own host was tested with, since a sidebar reaches either one by the same messages, and a
-// real terminal through the pty package, to show it runs with no VS Code around.
+// The agents' host (core/host/host.ts), on real sockets in temporary folders, with a fake pty playing
+// the agent, and a real terminal through the pty package, to show it runs with no VS Code around.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -10,7 +9,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import * as host from "../../core/host/host.ts";
 
-const { connect, socketDir } = host;
+const { connect, socketDir, PROTOCOL } = host;
 
 // Every host a test starts is closed at the end, even when the test fails halfway
 const started: { close(): Promise<void> }[] = [];
@@ -52,10 +51,11 @@ const tmp = () => {
   return dir;
 };
 after(() => folders.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
-const testSocket = (dir: string) => process.platform === "win32" ? host.socketPath(path.basename(dir)) : path.join(dir, "s");
+let pipes = 0;
+const testSocket = (dir: string) => (process.platform === "win32" ? `\\\\.\\pipe\\dotagents-test-${process.pid}-${pipes++}` : path.join(dir, "s"));
 
-// A client that collects what the host sends
-async function client(socketPath: string) {
+// A client that collects what the host sends, greeted as `owner` unless told not to
+async function client(socketPath: string, owner: string | null = "w1") {
   const got: any[] = [];
   const channel = await connect(socketPath, (msg) => got.push(msg));
   const next = async (type: string) => {
@@ -66,16 +66,45 @@ async function client(socketPath: string) {
     }
     throw new Error(`no ${type}`);
   };
-  return { got, channel, next, send: (m: object) => channel.send(m) };
+  const c = { got, channel, next, send: (m: object) => channel.send(m) };
+  if (owner) {
+    c.send({ type: "hello", protocol: PROTOCOL, owner });
+    await next("hello");
+  }
+  return c;
 }
 
 const create = { type: "create", id: "s1", file: "bash", args: ["-ic", "agent"], cwd: "/work", env: { A: "1" }, cols: 80, rows: 24, scrollback: 0 };
 
-test("the host runs the agent, relays input and output, and survives its client", async () => {
-  const dir = tmp();
+test("the host greets a client with its version and capabilities, and refuses another protocol", async () => {
+  const h = await createHost({ pty: fakePty(), socketPath: testSocket(tmp()), version: "1.2.3", grace: 1000 });
+  const a = await client(h.socketPath, null);
+  a.send({ type: "hello", protocol: PROTOCOL, owner: "w1" });
+  assert.deepEqual(await a.next("hello"), { type: "hello", protocol: PROTOCOL, version: "1.2.3", capabilities: host.CAPABILITIES });
+  const b = await client(h.socketPath, null);
+  b.send({ type: "hello", protocol: 1, owner: "w1" });
+  const refused = await b.next("refused");
+  assert.equal(refused.protocol, PROTOCOL);
+  assert.match(refused.reason, /protocol 2, not 1/);
+  a.channel.close();
+});
+
+test("before the greeting a client can do nothing", async () => {
   const pty = fakePty();
-  const host = await createHost({ pty, socketPath: testSocket(dir), grace: 1000 });
-  const a = await client(host.socketPath);
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000 });
+  const a = await client(h.socketPath, null);
+  a.send(create);
+  a.send({ type: "snapshot" });
+  await wait(50);
+  assert.equal(pty.spawned.length, 0);
+  assert.deepEqual(a.got, []);
+  a.channel.close();
+});
+
+test("the host runs the agent, relays input and output, and survives its client", async () => {
+  const pty = fakePty();
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000 });
+  const a = await client(h.socketPath);
   a.send(create);
   await wait(30);
   const proc = pty.spawned[0];
@@ -95,30 +124,51 @@ test("the host runs the agent, relays input and output, and survives its client"
   proc.emit("while away\r\n");
   assert.equal(proc.killed, false);
 
-  const b = await client(host.socketPath);
+  const b = await client(h.socketPath);
   b.send({ type: "snapshot" });
   const snap = await b.next("snapshot");
   assert.equal(snap.sessions.s1.running, true);
-  // The size the screen was drawn at, for a pane that can't be fitted yet to take before the screen
   assert.equal(snap.sessions.s1.cols, 100);
   assert.equal(snap.sessions.s1.rows, 30);
   assert.match(snap.sessions.s1.screen, /hello/);
   assert.match(snap.sessions.s1.screen, /while away/);
   b.channel.close();
-  await host.close();
+});
+
+test("each owner sees and stops only its own sessions, even under the same id", async () => {
+  const pty = fakePty();
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000 });
+  const a = await client(h.socketPath, "window-a");
+  const b = await client(h.socketPath, "window-b");
+  a.send(create);
+  b.send(create);
+  await wait(30);
+  const [procA, procB] = pty.spawned;
+  procA.emit("from a\r\n");
+  await wait(30);
+  assert.equal(b.got.some((m) => m.type === "output"), false);
+  b.send({ type: "kill", id: "s1" });
+  await b.next("stopped");
+  assert.equal(procB.killed, true);
+  assert.equal(procA.killed, false);
+  a.send({ type: "snapshot" });
+  assert.deepEqual(Object.keys((await a.next("snapshot")).sessions), ["s1"]);
+  b.send({ type: "snapshot" });
+  assert.deepEqual((await b.next("snapshot")).sessions, {});
+  a.channel.close();
+  b.channel.close();
 });
 
 test("every piece of output is in the snapshot or after it, never in both", async () => {
-  const dir = tmp();
   const pty = fakePty();
-  const host = await createHost({ pty, socketPath: testSocket(dir), grace: 1000 });
-  const a = await client(host.socketPath);
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000 });
+  const a = await client(h.socketPath);
   a.send({ ...create, scrollback: 1000 });
   await wait(30);
   const proc = pty.spawned[0];
   a.got.length = 0;
-  // Output arrives before, and right after the host takes the request (the input that follows
-  // it makes the fake agent print), while the screens are being serialized
+  // Output arrives before, and right after the host takes the request (the input that follows it
+  // makes the fake agent print), while the screens are being serialized
   const tokens = Array.from({ length: 60 }, (_, i) => `t${i}x`);
   for (const token of tokens.slice(0, 20)) proc.emit(`${token}\r\n`);
   proc.onWrite = () => tokens.slice(20).forEach((token) => proc.emit(`${token}\r\n`));
@@ -128,20 +178,34 @@ test("every piece of output is in the snapshot or after it, never in both", asyn
   const at = a.got.findIndex((m: any) => m.type === "snapshot");
   assert.ok(at >= 0);
   const screen = a.got[at].sessions.s1.screen;
-  const after = a.got.slice(at + 1).filter((m: any) => m.type === "output").map((m: any) => m.data).join("");
+  const later = a.got.slice(at + 1).filter((m: any) => m.type === "output").map((m: any) => m.data).join("");
   for (const token of tokens) {
-    const count = (screen.includes(token) ? 1 : 0) + (after.includes(token) ? 1 : 0);
+    const count = (screen.includes(token) ? 1 : 0) + (later.includes(token) ? 1 : 0);
     assert.equal(count, 1, token);
   }
   a.channel.close();
-  await host.close();
+});
+
+test("a snapshot can bring only the end of the history", async () => {
+  const pty = fakePty();
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000 });
+  const a = await client(h.socketPath);
+  a.send({ ...create, rows: 5, scrollback: 1000 });
+  await wait(30);
+  for (let i = 0; i < 50; i++) pty.spawned[0].emit(`line${i}x\r\n`);
+  a.send({ type: "snapshot", scrollback: 3 });
+  const short = (await a.next("snapshot")).sessions.s1.screen;
+  assert.match(short, /line49x/);
+  assert.doesNotMatch(short, /line10x/);
+  a.send({ type: "snapshot" });
+  assert.match((await a.next("snapshot")).sessions.s1.screen, /line10x/);
+  a.channel.close();
 });
 
 test("an agent that exits stays as a screen, with its exit code, until it is closed", async () => {
-  const dir = tmp();
   const pty = fakePty();
-  const host = await createHost({ pty, socketPath: testSocket(dir), grace: 1000 });
-  const a = await client(host.socketPath);
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000 });
+  const a = await client(h.socketPath);
   a.send(create);
   await wait(30);
   pty.spawned[0].exit(1);
@@ -155,45 +219,47 @@ test("an agent that exits stays as a screen, with its exit code, until it is clo
   a.send({ type: "snapshot" });
   assert.deepEqual((await a.next("snapshot")).sessions, {});
   a.channel.close();
-  await host.close();
 });
 
-test("with no client for the grace period, the host stops the agents and exits", async () => {
-  const dir = tmp();
+test("an owner gone for the grace period has its agents stopped; the host ends when nothing is left", async () => {
   const pty = fakePty();
   let exited = false;
-  const host = await createHost({ pty, socketPath: testSocket(dir), grace: 100, onExit: () => (exited = true) });
-  const a = await client(host.socketPath);
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 100, onExit: () => (exited = true) });
+  const a = await client(h.socketPath, "window-a");
+  const b = await client(h.socketPath, "window-b");
   a.send(create);
+  b.send(create);
   await wait(30);
   a.channel.close();
   await wait(250);
-  assert.equal(pty.spawned[0].killed, true);
+  assert.equal(pty.spawned[0].killed, true, "window-a's agent stops");
+  assert.equal(pty.spawned[1].killed, false, "window-b's keeps running");
+  assert.equal(exited, false);
+  b.channel.close();
+  await wait(400);
+  assert.equal(pty.spawned[1].killed, true);
   assert.equal(exited, true);
-  assert.equal(fs.existsSync(host.socketPath), false);
+  if (process.platform !== "win32") assert.equal(fs.existsSync(h.socketPath), false);
 });
 
-test("a client that comes back within the grace period keeps the agents", async () => {
-  const dir = tmp();
+test("a client that comes back within the grace period keeps its agents", async () => {
   const pty = fakePty();
-  const host = await createHost({ pty, socketPath: testSocket(dir), grace: 200 });
-  const a = await client(host.socketPath);
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 200 });
+  const a = await client(h.socketPath);
   a.send(create);
   await wait(30);
   a.channel.close();
   await wait(80);
-  const b = await client(host.socketPath);
+  const b = await client(h.socketPath);
   await wait(250);
   assert.equal(pty.spawned[0].killed, false);
   b.channel.close();
-  await host.close();
 });
 
-test("a second host on the same socket gives way to the first; a stale socket is replaced", async () => {
-  const dir = tmp();
-  const socketPath = testSocket(dir);
+test("a second host on the same socket gives way to the first", async () => {
+  const socketPath = testSocket(tmp());
   const first = await createHost({ pty: fakePty(), socketPath, grace: 1000 });
-  await assert.rejects(createHost({ pty: fakePty(), socketPath, grace: 1000 }), /already running/);
+  await assert.rejects(createHost({ pty: fakePty(), socketPath, grace: 1000 }), host.HostRunning);
   await first.close();
   const second = await createHost({ pty: fakePty(), socketPath, grace: 1000 });
   await second.close();
@@ -231,23 +297,34 @@ test("two snapshots asked for at once both come back, in order, and the output a
   const types = a.got.filter((m) => m.type !== "output" || m.data.includes("after")).map((m) => m.type);
   assert.deepEqual(types.slice(-3), ["snapshot", "snapshot", "output"]);
   a.channel.close();
-  await h.close();
 });
 
 test("the socket folder is the user's alone", { skip: process.platform === "win32" }, () => {
   const base = tmp();
   const dir = socketDir({ XDG_RUNTIME_DIR: base });
   assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+  assert.equal(host.hostSocket({ XDG_RUNTIME_DIR: base }), path.join(dir, "host.sock"));
   fs.chmodSync(dir, 0o755);
   assert.throws(() => socketDir({ XDG_RUNTIME_DIR: base }), /not private/);
 });
 
+test("the endpoint file says where the host is, readable only by its user, and only its host removes it", { skip: process.platform === "win32" }, () => {
+  const state = tmp();
+  host.writeEndpoint(state, { socket: "/run/x/host.sock", pid: 4242, protocol: PROTOCOL, version: "1.0.0" });
+  const file = host.endpointFile(state);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { socket: "/run/x/host.sock", pid: 4242, protocol: PROTOCOL, version: "1.0.0" });
+  host.forgetEndpoint(state, 1);
+  assert.ok(fs.existsSync(file), "another host's file stays");
+  host.forgetEndpoint(state, 4242);
+  assert.equal(fs.existsSync(file), false);
+});
+
 test("a session whose command can't start is written to the log, with the command and why", async () => {
-  const dir = tmp();
   const logged: any[] = [];
   const pty = { spawn: (): never => { throw new Error("spawn nosuchagent ENOENT"); } };
-  const host = await createHost({ pty, socketPath: testSocket(dir), grace: 1000, log: (...entry: unknown[]) => logged.push(entry) });
-  const a = await client(host.socketPath);
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000, log: (...entry: unknown[]) => logged.push(entry) });
+  const a = await client(h.socketPath);
   a.send({ ...create, file: "nosuchagent", args: ["--x"] });
   assert.deepEqual(await a.next("exit"), { type: "exit", id: "s1", exitCode: -1 });
   assert.equal(logged.length, 1);
@@ -256,12 +333,10 @@ test("a session whose command can't start is written to the log, with the comman
   assert.equal(source, "spawn");
   assert.match(message, /^nosuchagent --x in \/work: Error: spawn nosuchagent ENOENT/);
   a.channel.close();
-  await host.close();
 });
 
 test("a real terminal runs through the host, with no VS Code around", async () => {
-  const dir = tmp();
-  const h = await createHost({ pty: host.loadPty(), socketPath: testSocket(dir), grace: 1000 });
+  const h = await createHost({ pty: host.loadPty(), socketPath: testSocket(tmp()), grace: 1000 });
   const a = await client(h.socketPath);
   const [file, args] = process.platform === "win32" ? ["cmd.exe", ["/c", "echo from-the-host & exit 3"]] : ["sh", ["-c", "echo from-the-host; exit 3"]];
   a.send({ ...create, file, args, cwd: os.tmpdir(), env: process.env });
@@ -271,25 +346,27 @@ test("a real terminal runs through the host, with no VS Code around", async () =
   assert.match(out, /from-the-host/);
   assert.deepEqual(a.got.find((m) => m.type === "exit"), { type: "exit", id: "s1", exitCode: 3 });
   a.channel.close();
-  await h.close();
 });
 
-test("the command listens only on a private socket or a named pipe, never a port", { skip: process.platform === "win32" }, async () => {
-  const { execFileSync } = await import("node:child_process");
+test("the command runs one host per side, leaves host.json while it runs and takes it away", { skip: process.platform === "win32" }, async () => {
+  const runtime = tmp();
+  const state = tmp();
+  const env = { ...process.env, XDG_RUNTIME_DIR: runtime, DOTAGENTS_STATE_DIR: state };
   const cli = path.join(import.meta.dirname, "..", "..", "cli.ts");
-  const run = (socket: string) => {
-    try {
-      execFileSync(process.execPath, [cli, "host", socket, "--dry-run"], { encoding: "utf8", stdio: "pipe" });
-      return "ok";
-    } catch (err) {
-      return String((err as { stderr: string }).stderr);
-    }
-  };
-  assert.match(run("7337"), /absolute path/);
-  const open = tmp();
-  fs.chmodSync(open, 0o755);
-  assert.match(run(path.join(open, "s.sock")), /only you can open/);
-  const closed = tmp();
-  fs.chmodSync(closed, 0o700);
-  assert.equal(run(path.join(closed, "s.sock")), "ok");
+  const first = spawn(process.execPath, [cli, "host"], { env, stdio: "ignore" });
+  const file = host.endpointFile(state);
+  for (let i = 0; i < 100 && !fs.existsSync(file); i++) await wait(50);
+  const endpoint = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(endpoint.pid, first.pid);
+  assert.equal(endpoint.protocol, PROTOCOL);
+  assert.equal(endpoint.socket, host.hostSocket({ XDG_RUNTIME_DIR: runtime }));
+  const second = spawn(process.execPath, [cli, "host"], { env, stdio: ["ignore", "pipe", "ignore"] });
+  let said = "";
+  second.stdout.on("data", (d) => (said += d));
+  await new Promise((resolve) => second.once("exit", resolve));
+  assert.match(said, /already running/);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).pid, first.pid);
+  first.kill("SIGTERM");
+  await new Promise((resolve) => first.once("exit", resolve));
+  assert.equal(fs.existsSync(file), false);
 });
