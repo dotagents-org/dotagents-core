@@ -41,7 +41,8 @@ type Screen = {
 type Session = { proc: PtyProcess | undefined; screen: Screen; serializer: { serialize(): string }; exitCode: number | null };
 type Message = { type: string; id: string; [key: string]: any };
 type Channel = { send(msg: object): void; close(): void; destroy(): void };
-type Client = { channel: Channel; queue: object[] | null };
+// While snapshots are being taken, what the client would get waits in the queue of the latest one.
+type Client = { channel: Channel; queues: object[][]; sent: Promise<unknown> };
 
 const require = createRequire(import.meta.url);
 
@@ -126,7 +127,9 @@ async function listen(server: net.Server, socketPath: string) {
       () => false,
     );
     if (alive) throw new Error(`a host is already running on ${socketPath}`);
-    fs.unlinkSync(socketPath); // left behind by a host that crashed
+    // Left behind by a host that crashed; anything else in its place is never deleted
+    if (process.platform !== "win32" && !fs.lstatSync(socketPath).isSocket()) throw new Error(`${socketPath} exists and is not a socket`);
+    fs.unlinkSync(socketPath);
     await once();
   }
 }
@@ -140,7 +143,7 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
   let closed = false;
 
   const broadcast = (msg: object) => {
-    for (const client of clients) client.queue ? client.queue.push(msg) : client.channel.send(msg);
+    for (const client of clients) client.queues.length ? client.queues.at(-1)!.push(msg) : client.channel.send(msg);
   };
 
   function write(id: string, data: string) {
@@ -189,20 +192,22 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
   }
 
   // Every screen as it is now. The client's other messages wait, so output that arrives meanwhile
-  // reaches it after the snapshot, once.
+  // reaches it after the snapshot, once. Snapshots asked for together are sent in order; what arrived
+  // between two of them is in the later one, so only the latest one's queue is sent after it.
   function snapshot(client: Client) {
-    client.queue = client.queue || [];
+    const queue: object[] = [];
+    client.queues.push(queue);
     const taken = [...sessions].map(
       ([id, s]) =>
         new Promise<[string, object]>((resolve) =>
           s.screen.write("", () => resolve([id, { screen: s.serializer.serialize(), cols: s.screen.cols, rows: s.screen.rows, running: !!s.proc, exitCode: s.exitCode }])),
         ),
     );
-    Promise.all(taken).then((list) => {
-      const queue = client.queue!;
-      client.queue = null;
+    const all = Promise.all(taken);
+    client.sent = client.sent.then(() => all).then((list) => {
       client.channel.send({ type: "snapshot", sessions: Object.fromEntries(list) });
-      for (const msg of queue) client.channel.send(msg);
+      client.queues.shift();
+      if (!client.queues.length) for (const msg of queue) client.channel.send(msg);
     });
   }
 
@@ -239,7 +244,7 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
 
   const server = net.createServer((socket) => {
     clearTimeout(timer);
-    const client: Client = { channel: undefined!, queue: null };
+    const client: Client = { channel: undefined!, queues: [], sent: Promise.resolve() };
     client.channel = channel(
       socket,
       (msg) => handle(client, msg),
