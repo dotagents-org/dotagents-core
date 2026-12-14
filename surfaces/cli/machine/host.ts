@@ -39,7 +39,7 @@ export const host: Command = {
     }
     const dir = stateDir();
     try {
-      await createHost({ pty, socketPath: socket, version, onExit: () => process.exit(0), log: write });
+      await createHost({ pty, socketPath: socket, version, closing: () => forgetEndpoint(dir), onExit: () => process.exit(0), log: write });
     } catch (err) {
       if (!(err instanceof HostRunning)) throw err;
       console.log(`The agents' host is already running on ${socket}.`); // one per side

@@ -14,6 +14,10 @@ import os from "node:os";
 import path from "node:path";
 
 export const GRACE = 60 * 1000;
+const LOCK_WAIT = 10 * 1000; // how long a host may take to start, and so how old a start left behind is
+
+// A terminal's size, as a client sends it: whole columns and rows, within what a screen can be
+const size = (cols: unknown, rows: unknown) => [cols, rows].every((n) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 4096);
 
 // The version of the messages. A client says which one it speaks in its greeting, and the host
 // refuses one it doesn't, instead of misreading it. Raise it only for a change an older client or host
@@ -62,14 +66,15 @@ export function loadPty(): Pty {
   return pty;
 }
 
-// Whoever reaches the socket types into the agents, so it lives in a folder only the user can open.
-export function socketDir(env = process.env) {
+// Whoever reaches the socket types into the agents, so it lives in a folder only the user can open:
+// made so, or checked, when the host listens.
+export const socketDir = (env = process.env) => path.join(env.XDG_RUNTIME_DIR || os.tmpdir(), `dotagents-${process.getuid!()}`);
+
+export function makePrivate(dir: string) {
   const uid = process.getuid!();
-  const dir = path.join(env.XDG_RUNTIME_DIR || os.tmpdir(), `dotagents-${uid}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0) throw new Error(`${dir} is not private`);
-  return dir;
 }
 
 // This side's host socket: a named pipe on Windows, else a socket in the private folder.
@@ -143,6 +148,32 @@ export function connect(socketPath: string, onMessage: (msg: Message) => void, o
 
 export class HostRunning extends Error {}
 
+// Two hosts starting at once would each clear what they took for a dead host's socket, the other's
+// among them: on Unix one starts at a time, holding a folder next to the socket while it looks, clears
+// and listens. One left by a host that crashed right there is old and taken over. Named pipes are
+// exclusive by themselves.
+async function starting<T>(socketPath: string, run: () => Promise<T>) {
+  if (process.platform === "win32") return run();
+  const lock = `${socketPath}.lock`;
+  for (const deadline = Date.now() + LOCK_WAIT; ; ) {
+    try {
+      fs.mkdirSync(lock);
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      const stat = fs.statSync(lock, { throwIfNoEntry: false });
+      if (stat && Date.now() - stat.mtimeMs > LOCK_WAIT) fs.rmSync(lock, { recursive: true, force: true });
+      else if (Date.now() > deadline) throw new Error(`another host is still starting on ${socketPath}`);
+      else await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  try {
+    return await run();
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+}
+
 async function listen(server: net.Server, socketPath: string) {
   const once = () =>
     new Promise<void>((resolve, reject) => {
@@ -168,7 +199,8 @@ async function listen(server: net.Server, socketPath: string) {
   }
 }
 
-export async function createHost({ pty, socketPath, version = "0.0.0", grace = GRACE, onExit = () => {}, log = () => {} }: { pty: Pty; socketPath: string; version?: string; grace?: number; onExit?: () => void; log?: Log }) {
+// `closing` runs while the host still answers, so no other one can start and be undone by it (host.json)
+export async function createHost({ pty, socketPath, version = "0.0.0", grace = GRACE, closing = () => {}, onExit = () => {}, log = () => {} }: { pty: Pty; socketPath: string; version?: string; grace?: number; closing?: () => void; onExit?: () => void; log?: Log }) {
   const { Terminal } = require("@xterm/headless");
   const { SerializeAddon } = require("@xterm/addon-serialize");
   const sessions = new Map<string, Session>(); // by owner and id
@@ -177,7 +209,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
   let exitTimer: NodeJS.Timeout | undefined;
   let closed = false;
 
-  const key = (owner: string, id: string) => `${owner}\n${id}`;
+  const key = (owner: string, id: string) => JSON.stringify([owner, id]);
   const ownersClients = (owner: string) => [...clients].filter((c) => c.owner === owner);
 
   const deliver = (client: Client, msg: object) => (client.queues.length ? client.queues.at(-1)!.push(msg) : client.channel.send(msg));
@@ -206,6 +238,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
   }
 
   function create(owner: string, msg: Message) {
+    if (!size(msg.cols, msg.rows)) return;
     stop(owner, msg.id);
     const screen: Screen = new Terminal({ cols: msg.cols, rows: msg.rows, scrollback: msg.scrollback, allowProposedApi: true });
     const serializer = new SerializeAddon();
@@ -267,6 +300,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
   }
 
   function hello(client: Client, msg: Message) {
+    if (client.owner) return refuse(client, "this connection already greeted"); // its owner can't change under its sessions
     if (msg.protocol !== PROTOCOL) return refuse(client, `this host speaks protocol ${PROTOCOL}, not ${msg.protocol}`);
     if (typeof msg.owner !== "string" || !msg.owner || msg.owner.length > 256) return refuse(client, "the greeting names no owner");
     client.owner = msg.owner;
@@ -288,7 +322,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
         session?.proc?.write(msg.data);
         break;
       case "resize":
-        if (!session) break;
+        if (!session || !size(msg.cols, msg.rows)) break;
         session.screen.resize(msg.cols, msg.rows);
         session.proc?.resize(msg.cols, msg.rows);
         break;
@@ -337,7 +371,14 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     const client: Client = { channel: undefined!, owner: undefined, queues: [], sent: Promise.resolve() };
     client.channel = channel(
       socket,
-      (msg) => handle(client, msg),
+      (msg) => {
+        try {
+          handle(client, msg);
+        } catch (err) {
+          const e = err as Error;
+          log("error", "message", `${msg.type}: ${e.stack || e.message}`); // one bad message: the host goes on for the other windows
+        }
+      },
       () => {
         clients.delete(client);
         left(client.owner);
@@ -349,6 +390,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
   async function close() {
     if (closed) return;
     closed = true;
+    closing();
     clearTimeout(exitTimer);
     for (const timer of timers.values()) clearTimeout(timer);
     for (const s of [...sessions.values()]) stop(s.owner, s.id);
@@ -358,7 +400,8 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     onExit();
   }
 
-  await listen(server, socketPath);
+  if (process.platform !== "win32") makePrivate(path.dirname(socketPath));
+  await starting(socketPath, () => listen(server, socketPath));
   idle(); // started, but nobody came
   return { socketPath, close };
 }

@@ -89,6 +89,47 @@ test("the host greets a client with its version and capabilities, and refuses an
   a.channel.close();
 });
 
+test("a connection greets once: a second greeting is refused, and its owner can't change under its sessions", async () => {
+  const pty = fakePty();
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000 });
+  const a = await client(h.socketPath, "w1");
+  a.send({ type: "hello", protocol: PROTOCOL, owner: "w2" });
+  assert.match((await a.next("refused")).reason, /already greeted/);
+});
+
+test("an owner and an id can't be put together to reach another owner's session", async () => {
+  const pty = fakePty();
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000 });
+  const a = await client(h.socketPath, "a");
+  a.send({ ...create, id: "b\nc" });
+  const b = await client(h.socketPath, "a\nb");
+  b.send({ ...create, id: "c" });
+  for (let i = 0; i < 100 && pty.spawned.length < 2; i++) await wait(10);
+  assert.equal(pty.spawned.length, 2);
+  assert.equal(pty.spawned[0].killed, false, "the second create did not stop the first owner's session");
+  a.channel.close();
+  b.channel.close();
+});
+
+test("a size no terminal can have is ignored, and an error in one message leaves the host running", async () => {
+  const pty = fakePty();
+  const logged: string[] = [];
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000, log: (_level, source, message) => logged.push(`${source}: ${message}`) });
+  const a = await client(h.socketPath);
+  a.send({ ...create, cols: -1 });
+  a.send(create);
+  for (let i = 0; i < 100 && !pty.spawned.length; i++) await wait(10);
+  assert.equal(pty.spawned.length, 1, "only the create with a real size started");
+  a.send({ type: "resize", id: "s1", cols: 0, rows: 10 });
+  a.send({ type: "resize", id: "s1", cols: 1e9, rows: 10 });
+  pty.spawned[0].resize = () => { throw new Error("the pty refused"); };
+  a.send({ type: "resize", id: "s1", cols: 100, rows: 30 });
+  a.send({ type: "snapshot" });
+  assert.deepEqual((await a.next("snapshot")).sessions.s1.cols, 100);
+  assert.ok(logged.some((l) => /^message: resize: .*the pty refused/s.test(l)));
+  a.channel.close();
+});
+
 test("before the greeting a client can do nothing", async () => {
   const pty = fakePty();
   const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000 });
@@ -299,13 +340,30 @@ test("two snapshots asked for at once both come back, in order, and the output a
   a.channel.close();
 });
 
-test("the socket folder is the user's alone", { skip: process.platform === "win32" }, () => {
+test("the socket folder is the user's alone, made so only when a host listens", { skip: process.platform === "win32" }, async () => {
   const base = tmp();
   const dir = socketDir({ XDG_RUNTIME_DIR: base });
-  assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
   assert.equal(host.hostSocket({ XDG_RUNTIME_DIR: base }), path.join(dir, "host.sock"));
+  assert.equal(fs.existsSync(dir), false, "naming the socket makes nothing (dotagents host --dry-run)");
+  await createHost({ pty: fakePty(), socketPath: host.hostSocket({ XDG_RUNTIME_DIR: base }), grace: 1000 });
+  assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
   fs.chmodSync(dir, 0o755);
-  assert.throws(() => socketDir({ XDG_RUNTIME_DIR: base }), /not private/);
+  assert.throws(() => host.makePrivate(dir), /not private/);
+});
+
+test("two hosts starting at once on a dead host's socket: one listens, the other gives way, and the socket stays", { skip: process.platform === "win32" }, async () => {
+  const socketPath = testSocket(tmp());
+  // A process that listens and is killed, so its socket stays behind
+  const child = spawn(process.execPath, ["-e", "require('net').createServer().listen(process.argv[1], () => console.log('up'))", socketPath], { stdio: ["ignore", "pipe", "ignore"] });
+  await new Promise((resolve) => child.stdout.once("data", resolve));
+  child.kill("SIGKILL");
+  await new Promise((resolve) => child.once("exit", resolve));
+  const results = await Promise.allSettled([0, 1].map(() => createHost({ pty: fakePty(), socketPath, grace: 1000 })));
+  assert.deepEqual(results.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
+  assert.ok((results.find((r) => r.status === "rejected") as PromiseRejectedResult).reason instanceof host.HostRunning);
+  assert.ok(fs.existsSync(socketPath), "the socket of the one that listens is still there");
+  const a = await client(socketPath);
+  a.channel.close();
 });
 
 test("the endpoint file says where the host is, readable only by its user, and only its host removes it", { skip: process.platform === "win32" }, () => {

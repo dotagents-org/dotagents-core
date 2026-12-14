@@ -14,7 +14,7 @@ One host runs per side of the machine (WSL and Windows each have theirs). While 
 
 The socket is a Unix socket in a folder only you can open (`$XDG_RUNTIME_DIR`, or the temporary folder, then `dotagents-<uid>/`), or a named pipe on Windows (`\\.\pipe\dotagents-<user>-host`). Whoever reaches it types into your agents. The file goes away when the host stops; one left behind by a host that crashed points at a socket nobody answers, which counts as no host.
 
-With no host answering, a client starts one (`dotagents host`, detached; on Windows through a hidden `Start-Process`, so no console window holds it) and waits for the file. A second `dotagents host` while one answers says so and ends.
+Two hosts started at once don't both listen: on Unix one starts at a time, and the other finds it and ends. With no host answering, a client starts one (`dotagents host`, detached; on Windows through a hidden `Start-Process`, so no console window holds it) and waits for the file. A second `dotagents host` while one answers says so and ends.
 
 ## Messages
 
@@ -29,13 +29,13 @@ The first thing a client sends. Until it is answered, the host ignores everythin
 | `{ "type": "hello", "protocol": 2, "owner": "<id>" }` | `{ "type": "hello", "protocol": 2, "version": "<dotagents>", "capabilities": ["owners", "snapshot-scrollback"] }` |
 | a `protocol` it doesn't speak, or no `owner` | `{ "type": "refused", "protocol": 2, "version": "<dotagents>", "reason": "..." }`, then it closes the connection |
 
-The `owner` (up to 256 characters) says whose sessions these are: the sidebar uses one per workspace, or per window when no folder is open. A connection sees, and acts on, only its owner's sessions, so two windows can both have a session `s1`. Several connections may share an owner (a window and its reload).
+The `owner` (up to 256 characters) says whose sessions these are: the sidebar uses one per workspace, or per window when no folder is open. A connection sees, and acts on, only its owner's sessions, so two windows can both have a session `s1`. Several connections may share an owner (a window and its reload). A connection greets once: a second greeting is refused, so its owner never changes under its sessions.
 
 ### Client to host
 
 | Message | Does |
 |---|---|
-| `{ "type": "create", "id", "file", "args", "cwd", "env", "cols", "rows", "scrollback" }` | Starts `file` with `args` in a terminal of that size, in `cwd`, with exactly `env`, keeping `scrollback` lines of history. A session with that id is stopped first. |
+| `{ "type": "create", "id", "file", "args", "cwd", "env", "cols", "rows", "scrollback" }` | Starts `file` with `args` in a terminal of that size (whole columns and rows, 1 to 4096; another size is ignored, here and in `resize`), in `cwd`, with exactly `env`, keeping `scrollback` lines of history. A session with that id is stopped first. |
 | `{ "type": "input", "id", "data" }` | Types `data` into the session. |
 | `{ "type": "resize", "id", "cols", "rows" }` | Resizes the terminal and its copy of the screen. |
 | `{ "type": "note", "id", "data" }` | Writes `data` on the session's screen, as if the agent had printed it (the sidebar's "[exited]" lines). |
