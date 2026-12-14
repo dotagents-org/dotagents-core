@@ -17,7 +17,7 @@ One file per process:
 |---|---|
 | `core.log` | `dotagents start` and the commands |
 | `sidebar.log` | the dotagents-sidebar extension |
-| `host.log` | the sidebar's host process, which keeps the sessions running across window reloads |
+| `host.log` | `dotagents host`, which runs the agents' terminals and keeps them running across window reloads |
 
 [`dotagents logs`](commands.md#dotagents-logs) shows where they are on both sides and the last 50 lines of each.
 

@@ -11,6 +11,7 @@ dotagents handles Claude and ChatGPT logins. Credentials go only to their provid
 | The login Codex uses on this side | `~/.codex/auth.json` (or `$CODEX_HOME`) | Codex; `dotagents switch` puts a ChatGPT profile's login there |
 | Each ChatGPT profile's login | `<state>/vault/<profile>/auth.json` | `dotagents switch --save`, and `switch` when Codex renewed the token |
 | The local API's address and token | `<state>/start.json` | `dotagents start`, taken away when it stops |
+| The agents' host socket | `<state>/host.json` | `dotagents host`, taken away when it stops |
 
 The vault keeps one copy per profile and per side: WSL's and Windows' are separate files, each written on its own side. To show the other side's accounts, one side reads the other's vault through the shared drive (`/mnt/c` from WSL, `\\wsl.localhost` from Windows); nothing goes over the network for that.
 
@@ -30,6 +31,8 @@ The two requests to Anthropic's OAuth endpoints say who makes them: `User-Agent:
 Nothing else: no analytics, no crash reports, no update check of the tool itself.
 
 ## The local API
+
+`dotagents host` runs the agents' terminals. It listens only on a Unix socket in a folder only you can open (mode `700`), or a named pipe on Windows, never on a network port: whoever reaches it types into your agents. See [the host protocol](host-protocol.md).
 
 `dotagents start` serves the accounts to the dotagents sidebar. It listens only on `127.0.0.1`, answers only requests addressed to itself (so a web page can't reach it by DNS rebinding), and nothing without the random token in `start.json`, which a request carries in a header, never in the address. Three actions write (switch, open the Desktop, refresh); the rest only reads. See [`dotagents start`](commands.md#dotagents-start).
 

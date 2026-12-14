@@ -203,7 +203,7 @@ dotagents-config/
 | [`login <profile>`](docs/commands.md#dotagents-login) | Signs a profile in again on this side when its login runs out, keeping the new login in its vault; `--all` for every Claude login running out and every ChatGPT one refused or not saved. |
 | [`usage`](docs/commands.md#dotagents-usage) | How much of each profile's plan is used, with a projection to the reset, asked of Anthropic or OpenAI (`--refresh` asks now); `--spend`, what 1% of each window costs. |
 | [`start`](docs/commands.md#dotagents-start) | Starts the accounts' local API on 127.0.0.1, live, which the dotagents sidebar reads. |
-| [`host <socket>`](docs/commands.md#dotagents-host) | Runs the agents' terminals for the dotagents sidebar, so they outlive a window reload; the sidebar starts it. |
+| [`host`](docs/commands.md#dotagents-host) | Runs the agents' terminals for the dotagents sidebar, one per side, so they outlive a window reload; the sidebar starts it. |
 | [`new [git-url] [folder]`](docs/commands.md#dotagents-new) | Creates a workspace, clones the repository into it and applies the standards; with a folder alone, starts an empty workspace. |
 | [`init [path]`](docs/commands.md#dotagents-init) | Applies the standards to a folder, offering to wrap a repository first. |
 | [`check [path]`](docs/commands.md#dotagents-check) | Runs the checklist on a workspace, changing nothing. |
