@@ -16,6 +16,7 @@ import { type Peer, loadMachine } from "../machine/machine-state.ts";
 import { report } from "../output/output.ts";
 import { state } from "../state.ts";
 import { HEAD_BYTES, clip, inside, parseLine } from "./jsonl.ts";
+import { type PeerRunning } from "./session-peer.ts";
 import { RECENT_MS, type Session } from "./session.ts";
 
 // A config folder and the side it belongs to. peer: set for the other side's, whose paths have to
@@ -104,11 +105,6 @@ function summary(file: string) {
   const ended = tail >= 0 ? buf.subarray(tail + key.length, buf.indexOf(0x22, tail + key.length)).toString("utf8") : null;
   return { cwd, started, ended, accounts, title: clip(named.at(-1) ?? titles.at(-1) ?? prompt ?? "(no messages)", 80) };
 }
-
-// Asks the other side's dotagents which sessions its Claude Code is running; null when it can't
-// say (no dotagents there, one older than `sessions --running`, or no answer in time). Runs a
-// command there, so it goes through this adapter; the tests pass a fake one.
-export type PeerRunning = (peer: Peer) => Set<string> | null;
 
 // The name of the folder Claude Code keeps a project's transcripts in: its path, with everything
 // but letters and digits written as "-".
