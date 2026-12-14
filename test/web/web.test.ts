@@ -58,6 +58,7 @@ test("the API answers only with the token, only to the server's own Host, and se
   assert.match(String(ok.headers["content-security-policy"]), /default-src 'none'/);
   assert.equal((await get(port, "/api/usage", { "x-dotagents-token": "secret" }, "POST")).status, 405);
   assert.equal((await get(port, "/../package.json")).status, 404);
+  for (const unknown of ["/api/nothing", "/api/constructor", "/api/usage/"]) assert.equal((await get(port, unknown, { "x-dotagents-token": "secret" })).status, 404, unknown);
 });
 
 test("every answer carries the API version, and a read that fails answers its error instead of stopping the server", async (t) => {

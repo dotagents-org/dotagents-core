@@ -23,6 +23,15 @@ export type ServerOptions = {
 
 export type Action = { status: number; body: unknown };
 
+// What a read gets to answer with: the request, the response (for a stream), `send` for a plain
+// answer, and the security headers every answer carries.
+type ReadContext = {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  send: (status: number, body?: string | Buffer, type?: string) => void;
+  security: Record<string, string>;
+};
+
 // The API's format (docs/start-api.md): every answer and every event carries it, and a client
 // refuses one it doesn't know. Raised by a change an older client would misread.
 export const API_VERSION = 3;
@@ -53,6 +62,35 @@ export async function startServer({ read: readData, port = 7337, token = randomB
       logChange("core", "error", "start read", (err as Error).stack ?? (err as Error).message);
       return versioned({ error: (err as Error).message });
     }
+  };
+
+  // What a client may read: GET /api/<name>, each given the request and how to answer it. A new
+  // read is one more entry.
+  const reads: Record<string, (ctx: ReadContext) => void> = {
+    usage: ({ send }) => send(200, JSON.stringify(read()), "application/json; charset=utf-8"),
+    events: ({ req, res, security }) => {
+      res.writeHead(200, { ...security, "content-type": "text/event-stream", connection: "keep-alive" });
+      res.write("retry: 3000\n\n");
+      let last = "";
+      // Sent again only when something but the time it was read changed.
+      const push = () => {
+        const value = read();
+        const data = JSON.stringify(value);
+        const same = JSON.stringify({ ...(value as object), generatedAt: undefined });
+        if (same === last) return;
+        last = same;
+        res.write(`event: usage\ndata: ${data}\n\n`);
+      };
+      push();
+      const poll = setInterval(push, pollMs);
+      const keepalive = setInterval(() => res.write(": keepalive\n\n"), KEEPALIVE_MS);
+      streams.add(res);
+      req.on("close", () => {
+        clearInterval(poll);
+        clearInterval(keepalive);
+        streams.delete(res);
+      });
+    },
   };
 
   const server = http.createServer((req, res) => {
@@ -106,32 +144,9 @@ export async function startServer({ read: readData, port = 7337, token = randomB
 
     if (url.pathname.startsWith("/api/")) {
       if (!sameToken(req.headers["x-dotagents-token"]?.toString() ?? url.searchParams.get("token"), token)) return send(401, "token needed");
-      if (url.pathname === "/api/usage") return send(200, JSON.stringify(read()), "application/json; charset=utf-8");
-      if (url.pathname === "/api/events") {
-        res.writeHead(200, { ...security, "content-type": "text/event-stream", connection: "keep-alive" });
-        res.write("retry: 3000\n\n");
-        let last = "";
-        // Sent again only when something but the time it was read changed.
-        const push = () => {
-          const value = read();
-          const data = JSON.stringify(value);
-          const same = JSON.stringify({ ...(value as object), generatedAt: undefined });
-          if (same === last) return;
-          last = same;
-          res.write(`event: usage\ndata: ${data}\n\n`);
-        };
-        push();
-        const poll = setInterval(push, pollMs);
-        const keepalive = setInterval(() => res.write(": keepalive\n\n"), KEEPALIVE_MS);
-        streams.add(res);
-        req.on("close", () => {
-          clearInterval(poll);
-          clearInterval(keepalive);
-          streams.delete(res);
-        });
-        return;
-      }
-      if (Object.hasOwn(actions, url.pathname.slice(5))) return send(405, "POST only");
+      const name = url.pathname.slice(5);
+      if (Object.hasOwn(reads, name)) return reads[name]({ req, res, send, security });
+      if (Object.hasOwn(actions, name)) return send(405, "POST only");
       return send(404, "not found");
     }
 
