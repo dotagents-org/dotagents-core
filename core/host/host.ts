@@ -49,7 +49,11 @@ const require = createRequire(import.meta.url);
 // The terminals, from the package with prebuilt binaries (the spike of 2026-12-14), loaded only when a
 // host starts, so no other command pays for the native module.
 export function loadPty(): Pty {
-  return require("@lydell/node-pty");
+  const pty = require("@lydell/node-pty");
+  // The Windows binary loads on the first terminal, not with the package: load it now, so a missing
+  // one fails here, before the host listens, as it does on Linux and macOS.
+  if (process.platform === "win32") require("@lydell/node-pty/requireBinary.js").requireBinary("conpty.node");
+  return pty;
 }
 
 // Whoever reaches the socket types into the agents, so it lives in a folder only the user can open.
