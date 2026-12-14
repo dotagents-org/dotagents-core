@@ -117,7 +117,9 @@ function verifyLogins(now: Date) {
 export type ClaudeLogin = () => { ok: boolean; detail: string };
 
 export const claudeLogin: ClaudeLogin = () => {
-  const run = spawnSync("claude", ["auth", "login"], { stdio: "inherit", shell: process.platform === "win32" });
+  // On Windows claude may be a .cmd, which only a shell runs: the command goes as one line, since
+  // Node warns about arguments passed apart to a shell
+  const run = process.platform === "win32" ? spawnSync("claude auth login", { stdio: "inherit", shell: true }) : spawnSync("claude", ["auth", "login"], { stdio: "inherit" });
   return { ok: run.status === 0, detail: run.error?.message ?? `exit ${run.status}` };
 };
 

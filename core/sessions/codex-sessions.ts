@@ -311,8 +311,10 @@ export const codexDelete: CodexDelete = (id, peer, origin) => {
   }
   const env = pathOnlyEnv();
   if (!Object.entries(env).some(([k, v]) => k.toUpperCase() === "PATH" && v)) return false; // an empty PATH searches the current folder
-  // On Windows a codex npm installed is a .cmd, which only a shell runs
-  return spawnSync("codex", ["delete", "--force", id], { encoding: "utf8", timeout: 60_000, windowsHide: true, shell: isWindows, env }).status === 0;
+  // On Windows a codex npm installed is a .cmd, which only a shell runs: one line, safe since the id is
+  // a UUID (ID, checked above)
+  const options = { encoding: "utf8", timeout: 60_000, windowsHide: true, env } as const;
+  return (isWindows ? spawnSync(`codex delete --force ${id}`, { ...options, shell: true }) : spawnSync("codex", ["delete", "--force", id], options)).status === 0;
 };
 
 // A Codex conversation, through Codex, which deletes its subagents' rollouts and its own records too.

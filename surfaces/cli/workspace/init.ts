@@ -73,10 +73,13 @@ async function afterWrap(ctx: Context, ws: string) {
   if (fancy) line();
   say(`Your terminal is still in the old folder: cd "${displayPath(ws)}"`);
   say("Past agent sessions are listed under the old path: the move-sessions skill brings them along.");
-  const code = spawnSync("code", ["--version"], { stdio: "ignore", shell: process.platform === "win32" }).status === 0;
+  // On Windows code is a .cmd, which only a shell runs: one line, since Node warns about arguments
+  // passed apart to a shell (a Windows path can't hold a double quote)
+  const isWindows = process.platform === "win32";
+  const code = (isWindows ? spawnSync("code --version", { stdio: "ignore", shell: true }) : spawnSync("code", ["--version"], { stdio: "ignore" })).status === 0;
   if (!interactive || ctx.args.yes || !code) return;
   const open = await (await loadPrompts()).confirm({ message: `Open ${bold(displayPath(ws))} in VS Code?` });
-  if (open === true) spawn("code", [ws], { detached: true, stdio: "ignore", shell: process.platform === "win32" }).unref();
+  if (open === true) (isWindows ? spawn(`code "${ws}"`, { detached: true, stdio: "ignore", shell: true }) : spawn("code", [ws], { detached: true, stdio: "ignore" })).unref();
 }
 
 export async function askInit(ctx: Context, defaultWs: string, { opened = false } = {}, fake?: typeof Clack) {
