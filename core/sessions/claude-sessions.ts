@@ -1,0 +1,249 @@
+// Claude Code's sessions, for the sessions list and the delete: one transcript each, in
+// <config folder>/projects/<project>/<id>.jsonl, and the files Claude Code keeps beside it. Every
+// config folder is read: this side's ~/.claude and the other side's (core/machine/peer.ts), since a
+// profile's sessions live in the slot of the side that ran them. What depends on the other side
+// (translating its paths, asking what it runs) comes in through the options, as in codex-sessions.ts.
+//
+// Running means: on this side, its sessions/<pid>.json names it while the process lives; on the
+// other side, whose processes can't be probed from here, the caller's adapter asks that side's
+// dotagents. Either way a transcript written in the last RECENT_MS counts as running too.
+
+import fs from "node:fs";
+import path from "node:path";
+import { promptText } from "../../skills/archive/scripts/archive-session.ts";
+import { type ProcessProbe, defaultConfigDir, runningProcess } from "../claude-code.ts";
+import { type Peer, loadMachine } from "../machine/machine-state.ts";
+import { report } from "../output/output.ts";
+import { state } from "../state.ts";
+import { HEAD_BYTES, clip, inside, parseLine } from "./jsonl.ts";
+import { RECENT_MS, type Session } from "./session.ts";
+
+// A config folder and the side it belongs to. peer: set for the other side's, whose paths have to
+// be translated to be reached from here.
+export type ConfigDir = { side: string; dir: string; peer?: Peer };
+
+// This side's config folder and, when the other side has one, its folder.
+export function claudeDirs(side: (peer?: Peer) => string): ConfigDir[] {
+  const peer = loadMachine().peer;
+  const dirs: ConfigDir[] = [{ side: side(peer), dir: defaultConfigDir() }];
+  if (peer) {
+    const dir = path.join(peer.home, ".claude");
+    if (fs.existsSync(dir)) dirs.push({ side: peer.name, dir, peer });
+  }
+  return dirs;
+}
+
+// The sessions this side's Claude Code processes are running: session id -> process id.
+export function runningPids(configDir: string = defaultConfigDir(), running: ProcessProbe = runningProcess) {
+  const ids = new Map<string, number>();
+  let names: string[];
+  try {
+    names = fs.readdirSync(path.join(configDir, "sessions")).filter((n) => /^\d+\.json$/.test(n));
+  } catch {
+    return ids;
+  }
+  for (const name of names) {
+    try {
+      const s = JSON.parse(fs.readFileSync(path.join(configDir, "sessions", name), "utf8"));
+      if (typeof s?.sessionId === "string" && typeof s.pid === "number" && running(s.pid, typeof s.procStart === "string" ? s.procStart : undefined)) ids.set(s.sessionId, s.pid);
+    } catch {
+      // Being rewritten: skipped.
+    }
+  }
+  return ids;
+}
+
+// The sessions this side's Claude Code processes are running, by id.
+export const runningIds = (configDir: string = defaultConfigDir(), running: ProcessProbe = runningProcess) => new Set(runningPids(configDir, running).keys());
+
+// What the list needs from a transcript, without the full parse: only the lines that carry it are
+// read as JSON, so hundreds of long sessions list quickly.
+const NL = 0x0a;
+
+// Every line of buf holding marker, parsed. A byte search: the transcript is never decoded whole.
+function linesWith(buf: Buffer, marker: string) {
+  const needle = Buffer.from(marker);
+  const found: Record<string, any>[] = [];
+  for (let from = 0, at = buf.indexOf(needle); at >= 0; at = buf.indexOf(needle, from)) {
+    const start = buf.lastIndexOf(NL, at) + 1;
+    const end = buf.indexOf(NL, at);
+    const obj = parseLine(buf.subarray(start, end < 0 ? buf.length : end).toString("utf8"));
+    if (obj) found.push(obj);
+    if (end < 0) break;
+    from = end + 1;
+  }
+  return found;
+}
+
+function summary(file: string) {
+  const buf = fs.readFileSync(file);
+  let cwd: string | null = null;
+  let started: string | null = null;
+  let prompt: string | null = null;
+  // The working directory, the start and the first prompt are near the top.
+  for (const line of buf.subarray(0, HEAD_BYTES).toString("utf8").split("\n")) {
+    if (cwd && started && prompt) break;
+    const obj = parseLine(line);
+    if (!obj) continue;
+    if (!cwd && typeof obj.cwd === "string" && obj.cwd) cwd = obj.cwd;
+    if (!started && typeof obj.timestamp === "string") started = obj.timestamp;
+    if (!prompt && obj.type === "user" && !obj.isMeta && !obj.isSidechain && !("toolUseResult" in obj)) {
+      const content = obj.message?.content;
+      const isToolResult = Array.isArray(content) && content.some((b: any) => b?.type === "tool_result");
+      prompt = (isToolResult ? "" : promptText(content)) || null;
+    }
+  }
+  // The name given with /rename wins over the generated titles, which keep coming after it.
+  const named = linesWith(buf, '"type":"custom-title"').map((o) => o.customTitle).filter((t) => typeof t === "string" && t);
+  const titles = linesWith(buf, '"type":"ai-title"').map((o) => o.aiTitle).filter((t) => typeof t === "string" && t);
+  const accounts: string[] = [];
+  for (const o of linesWith(buf, '"type":"session-owner"')) if (typeof o.accountUuid === "string" && !accounts.includes(o.accountUuid)) accounts.push(o.accountUuid);
+  // The last activity: the last timestamp, searched from the end.
+  const key = Buffer.from('"timestamp":"');
+  const tail = buf.lastIndexOf(key);
+  const ended = tail >= 0 ? buf.subarray(tail + key.length, buf.indexOf(0x22, tail + key.length)).toString("utf8") : null;
+  return { cwd, started, ended, accounts, title: clip(named.at(-1) ?? titles.at(-1) ?? prompt ?? "(no messages)", 80) };
+}
+
+// Asks the other side's dotagents which sessions its Claude Code is running; null when it can't
+// say (no dotagents there, one older than `sessions --running`, or no answer in time). Runs a
+// command there, so it goes through this adapter; the tests pass a fake one.
+export type PeerRunning = (peer: Peer) => Set<string> | null;
+
+// The name of the folder Claude Code keeps a project's transcripts in: its path, with everything
+// but letters and digits written as "-".
+export const projectSlug = (dir: string) => path.resolve(dir).replace(/[^A-Za-z0-9]/g, "-");
+
+export type ClaudeScanOptions = { under?: string; now: number; running: ProcessProbe; peerRunning?: PeerRunning; fromPeer: (p: string, peer: Peer) => string | null };
+
+// Every Claude Code session of the config folders, in no particular order.
+export function listClaudeSessions(dirs: ConfigDir[], { under, now, running, peerRunning: askPeer, fromPeer }: ClaudeScanOptions): Session[] {
+  const list: Session[] = [];
+  for (const cd of dirs) {
+    // The other side is asked once, and only when it has a session to ask about.
+    let asked = false;
+    let peerLive: Set<string> | null = null;
+    const liveThere = () => {
+      if (!asked && cd.peer && askPeer) peerLive = askPeer(cd.peer);
+      asked = true;
+      return peerLive;
+    };
+    const pids = cd.peer ? null : runningPids(cd.dir, running);
+    const live = pids && new Set(pids.keys());
+    const projects = path.join(cd.dir, "projects");
+    let slugs: string[];
+    try {
+      slugs = fs.readdirSync(projects);
+    } catch {
+      continue;
+    }
+    for (const slug of slugs) {
+      let names: string[];
+      try {
+        names = fs.readdirSync(path.join(projects, slug)).filter((n) => n.endsWith(".jsonl"));
+      } catch {
+        continue;
+      }
+      const readSession = (name: string): Session | null => {
+        const file = path.join(projects, slug, name);
+        let st: fs.Stats;
+        let info: ReturnType<typeof summary>;
+        try {
+          st = fs.statSync(file);
+          info = summary(file);
+        } catch {
+          return null;
+        }
+        let localCwd = info.cwd && cd.peer ? fromPeer(info.cwd, cd.peer) : info.cwd;
+        // A transcript with no record of its folder (Claude Code leaves a title-only stub when a
+        // session opens and closes with no message) still sits in its project's folder, whose
+        // name is that folder's path.
+        if (under && !info.cwd && slug === projectSlug(under)) localCwd = under;
+        if (under && !(localCwd && inside(localCwd, under))) return null;
+        const id = path.basename(name, ".jsonl");
+        const known = live ?? liveThere();
+        return {
+          id,
+          agent: "claude",
+          side: cd.side,
+          configDir: cd.dir,
+          file,
+          cwd: info.cwd,
+          localCwd,
+          title: info.title,
+          started: info.started,
+          ended: info.ended,
+          bytes: st.size,
+          mtime: st.mtimeMs,
+          accounts: info.accounts,
+          running: Boolean(known?.has(id)) || now - st.mtimeMs < RECENT_MS,
+          pid: pids?.get(id) ?? null,
+          checked: known !== null,
+        };
+      };
+      for (const name of names) {
+        const session = readSession(name);
+        if (session) list.push(session);
+      }
+    }
+  }
+  return list;
+}
+
+// What Claude Code keeps for a session: the transcript, its folder (subagents, tool results), its
+// file history and its shell environment.
+export const sessionFiles = (s: Pick<Session, "id" | "file" | "configDir">) => [
+  s.file,
+  path.join(path.dirname(s.file), s.id),
+  path.join(s.configDir, "file-history", s.id),
+  path.join(s.configDir, "session-env", s.id),
+];
+
+// Ends a Claude Code process: asks it to stop, waits up to 5 seconds for it to go (it writes its
+// transcript as it closes), then kills it. False when it was already gone.
+export type ProcessStopper = (pid: number) => boolean;
+export const stopProcess: ProcessStopper = (pid) => {
+  const alive = () => runningProcess(pid);
+  if (!alive()) return false;
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    return false;
+  }
+  const tick = new Int32Array(new SharedArrayBuffer(4));
+  for (let waited = 0; waited < 5_000 && alive(); waited += 100) Atomics.wait(tick, 0, 0, 100);
+  if (alive()) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Gone meanwhile.
+    }
+  }
+  return true;
+};
+
+// Deletes a Claude Code session's files, and its project folder when nothing else is left in it.
+// A running session is refused unless evenRunning: then its Claude Code process on this side is
+// ended first, or the session would write its transcript again. One on the other side has only its
+// files deleted. Honors --dry-run; files already gone are left alone, so it can run again.
+export function deleteClaudeSession(s: Session, evenRunning: boolean, stop: ProcessStopper) {
+  if (s.running && !evenRunning) {
+    report("skipped", s.file, "still running; close it first");
+    return false;
+  }
+  if (s.running && s.pid !== null) {
+    if (state.dryRun) report("would update", s.file, `would end its Claude Code (process ${s.pid})`);
+    else if (stop(s.pid)) report("updated", s.file, `ended its Claude Code (process ${s.pid})`);
+  }
+  for (const target of sessionFiles(s)) {
+    if (!fs.existsSync(target)) continue;
+    report(state.dryRun ? "would update" : "updated", target, "removed");
+    if (!state.dryRun) fs.rmSync(target, { recursive: true, force: true });
+  }
+  const project = path.dirname(s.file);
+  if (!state.dryRun && fs.existsSync(project) && !fs.readdirSync(project).length) {
+    fs.rmdirSync(project);
+    report("updated", project, "removed, now empty");
+  }
+  return true;
+}
