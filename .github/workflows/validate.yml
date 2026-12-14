@@ -5,6 +5,7 @@ on:
     paths: ["skills/**", ".github/workflows/validate.yml"]
   pull_request:
     paths: ["skills/**", ".github/workflows/validate.yml"]
+  workflow_dispatch:
 
 jobs:
   validate:

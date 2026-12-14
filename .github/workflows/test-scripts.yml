@@ -5,6 +5,7 @@ on:
     paths: ["cli.ts", "core/**", "surfaces/**", "tsconfig.json", "package.json", "package-lock.json", "test/**", "templates/**", "skills/**", ".github/workflows/test-scripts.yml"]
   pull_request:
     paths: ["cli.ts", "core/**", "surfaces/**", "tsconfig.json", "package.json", "package-lock.json", "test/**", "templates/**", "skills/**", ".github/workflows/test-scripts.yml"]
+  workflow_dispatch:
 
 jobs:
   test:
