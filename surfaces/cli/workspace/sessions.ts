@@ -146,6 +146,63 @@ async function ask(message: string, initialValue: boolean) {
   return answer;
 }
 
+// A running session goes only when the user says so in a terminal, its Claude Code ended first on
+// this side. --yes doesn't answer this one. What counts as possibly running, and whether a person's
+// word can let one go (Codex's, seen open here, never can: close it first), is each agent's to say.
+// Groups the sessions picked: `doomed` go without a question; `running` need one, of which
+// `askable` can be asked about and `refused` can't (close them first).
+export function classifyForRm(chosen: Session[]) {
+  const sourceOf = (s: Session) => sessionSource(s.agent);
+  const running = chosen.filter((s) => s.running || sourceOf(s).unsure(s));
+  const doomed = chosen.filter((s) => !running.includes(s));
+  const askable = running.filter((s) => sourceOf(s).confirmable(s));
+  const refused = running.filter((s) => !askable.includes(s));
+  return { doomed, running, askable, refused };
+}
+
+// The sessions to delete: the ids given, or the ones picked in a terminal; undefined when there is nothing to pick from.
+async function chooseSessions(ctx: Context): Promise<Session[] | undefined> {
+  const { positional } = ctx;
+  if (positional.length) {
+    const chosen = byIds(positional, listSessions({ peerRunning, agent: agentArg(ctx), warn: console.error }));
+    header("sessions rm");
+    warnUnchecked(chosen);
+    return chosen;
+  }
+  if (!interactive) throw new UsageError("Pass the ids to delete (dotagents sessions lists them), or run it in a terminal to pick them");
+  const under = scope(ctx);
+  const pool = listSessions({ under, peerRunning, agent: agentArg(ctx), warn: console.error });
+  const labels = accountLabels();
+  header("sessions rm", under ?? "every project");
+  warnUnchecked(pool);
+  // Running sessions are listed too, marked running: deleting one asks once more.
+  const free = pool;
+  if (!free.length) {
+    line();
+    line(muted(under ? "No sessions started here. --all picks from every project's." : "No sessions."));
+    return undefined;
+  }
+  // Searched by everything a row shows: title, folder, side, account, archive folder.
+  // One key per row, not the id: the same conversation may be on both sides, and marking one is not marking both
+  const keyOf = (s: Session) => `${s.side}\u0000${s.file}`;
+  const searchable = new Map(free.map((s) => [keyOf(s), `${when(s)} ${s.title} ${details(s, labels, true)}`.toLowerCase()]));
+  const p = await loadPrompts();
+  const picked = await p.autocompleteMultiselect({
+    message: "Which sessions should be deleted?",
+    placeholder: "Type to search: title, folder, side, account",
+    maxItems: 8,
+    options: free.map((s) => {
+      const label = `${when(s)}  ${s.title}`;
+      return { value: keyOf(s), label, hint: fitHint(details(s, labels, !under), label) };
+    }),
+    filter: (search, option) => searchable.get(option.value)!.includes(search.trim().toLowerCase()),
+  });
+  if (p.isCancel(picked) || !picked.length) {
+    p.cancel("Nothing was deleted.");
+    process.exit(0);
+  }
+  return free.filter((s) => picked.includes(keyOf(s)));
+}
 
 export const sessionsRm: Command = {
   name: "sessions rm",
@@ -154,59 +211,15 @@ export const sessionsRm: Command = {
   more: ["without ids, search and pick from this folder's (--all: every project's);", "then confirm; a running one is deleted only when you say so in a terminal"],
   group: "Workspace",
   async run(ctx) {
-    const { args, positional } = ctx;
+    const { args } = ctx;
     const ask_ = interactive && !args.yes && !state.dryRun;
     if (!interactive && !args.yes && !state.dryRun) throw new UsageError("Add --yes to delete without a terminal to confirm in, or --dry-run to see what would go");
-    let chosen: Session[];
-    if (positional.length) {
-      chosen = byIds(positional, listSessions({ peerRunning, agent: agentArg(ctx), warn: console.error }));
-      header("sessions rm");
-      warnUnchecked(chosen);
-    } else {
-      if (!interactive) throw new UsageError("Pass the ids to delete (dotagents sessions lists them), or run it in a terminal to pick them");
-      const under = scope(ctx);
-      const pool = listSessions({ under, peerRunning, agent: agentArg(ctx), warn: console.error });
-      const labels = accountLabels();
-      header("sessions rm", under ?? "every project");
-      warnUnchecked(pool);
-      // Running sessions are listed too, marked running: deleting one asks once more.
-      const free = pool;
-      if (!free.length) {
-        line();
-        line(muted(under ? "No sessions started here. --all picks from every project's." : "No sessions."));
-        return;
-      }
-      // Searched by everything a row shows: title, folder, side, account, archive folder.
-      // One key per row, not the id: the same conversation may be on both sides, and marking one is not marking both
-      const keyOf = (s: Session) => `${s.side}\u0000${s.file}`;
-      const searchable = new Map(free.map((s) => [keyOf(s), `${when(s)} ${s.title} ${details(s, labels, true)}`.toLowerCase()]));
-      const p = await loadPrompts();
-      const picked = await p.autocompleteMultiselect({
-        message: "Which sessions should be deleted?",
-        placeholder: "Type to search: title, folder, side, account",
-        maxItems: 8,
-        options: free.map((s) => {
-          const label = `${when(s)}  ${s.title}`;
-          return { value: keyOf(s), label, hint: fitHint(details(s, labels, !under), label) };
-        }),
-        filter: (search, option) => searchable.get(option.value)!.includes(search.trim().toLowerCase()),
-      });
-      if (p.isCancel(picked) || !picked.length) {
-        p.cancel("Nothing was deleted.");
-        process.exit(0);
-      }
-      chosen = free.filter((s) => picked.includes(keyOf(s)));
-    }
+    const chosen = await chooseSessions(ctx);
+    if (!chosen) return;
 
-    // A running session goes only when the user says so in a terminal, its Claude Code ended first on
-    // this side. --yes doesn't answer this one. What counts as possibly running, and whether a person's
-    // word can let one go (Codex's, seen open here, never can: close it first), is each agent's to say.
-    const sourceOf = (s: Session) => sessionSource(s.agent);
-    const running = chosen.filter((s) => s.running || sourceOf(s).unsure(s));
-    const doomed = chosen.filter((s) => !running.includes(s));
+    const { doomed, running, askable, refused } = classifyForRm(chosen);
     let alsoRunning: Session[] = [];
     if (running.length && ask_) {
-      const askable = running.filter((s) => sourceOf(s).confirmable(s));
       // What happens to each agent's: told by its source, from the sessions it owns
       const what = sessionSources().map((source) => source.consequence(askable.filter((s) => s.agent === source.agent))).filter(Boolean).join("; ");
       const word = askable.some((s) => s.running) ? "still running" : "possibly still open";
@@ -215,7 +228,7 @@ export const sessionsRm: Command = {
     const kept = running.filter((s) => !alsoRunning.includes(s));
     if (kept.length) section("Plan");
     for (const s of kept) {
-      const why = !sourceOf(s).confirmable(s) ? "close it first" : ask_ ? "kept, as answered" : "confirm in a terminal to delete it";
+      const why = refused.includes(s) ? "close it first" : ask_ ? "kept, as answered" : "confirm in a terminal to delete it";
       report("skipped", s.file, `${s.id.slice(0, 8)} ${s.running ? "is still running" : "may still be open"}; ${why}`);
     }
     doomed.push(...alsoRunning);

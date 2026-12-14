@@ -14,6 +14,7 @@ import { type ConfigDir, type Session, deleteSession, fromPeer, listSessions, pa
 test("peer running ids ignore non-id lines and CRLF", () => {
   assert.deepEqual([...parseRunningIds("noise\r\nAAAAAAAA-0000-0000-0000-000000000001\r\n bbbbbbbb-0000-0000-0000-000000000002 \r\n")], ["AAAAAAAA-0000-0000-0000-000000000001", "bbbbbbbb-0000-0000-0000-000000000002"]);
 });
+import { classifyForRm } from "../../surfaces/cli/workspace/sessions.ts";
 import { state } from "../../core/state.ts";
 import { REPO, quiet } from "../helpers.ts";
 
@@ -514,6 +515,22 @@ test("each agent's source says what its sessions need before a deletion", () => 
   assert.match(codex.consequence([of({})]), /^Codex is not closed/);
   assert.match(claude.uncheckedNotice("Windows").message, /couldn't ask Windows/);
   assert.match(codex.uncheckedNotice("Windows").message, /can't see which Codex conversations are open on Windows/);
+});
+
+test("sessions rm sorts what is picked: idle ones go, running and unsure ones need a word, and Codex seen open is refused", () => {
+  const of = (id: string, extra: Partial<Session>) => ({ id, agent: "claude", checked: true, running: false, pid: null, ...extra }) as Session;
+  const idle = of("idle", {});
+  const busy = of("busy", { running: true });
+  const claudeUnchecked = of("claude-unchecked", { checked: false });
+  const codexIdle = of("codex-idle", { agent: "codex" });
+  const codexUnchecked = of("codex-unchecked", { agent: "codex", checked: false });
+  const codexOpen = of("codex-open", { agent: "codex", running: true, rolloutOpen: true });
+  const sorted = classifyForRm([idle, busy, claudeUnchecked, codexIdle, codexUnchecked, codexOpen]);
+  const ids = (list: Session[]) => list.map((x) => x.id);
+  assert.deepEqual(ids(sorted.doomed), ["idle", "claude-unchecked", "codex-idle"], "Claude Code is told everywhere, so an unchecked one is still idle");
+  assert.deepEqual(ids(sorted.running), ["busy", "codex-unchecked", "codex-open"]);
+  assert.deepEqual(ids(sorted.askable), ["busy", "codex-unchecked"], "a Codex conversation that can't be seen at all can be asked about");
+  assert.deepEqual(ids(sorted.refused), ["codex-open"], "seen open: close it first");
 });
 
 test("a Codex and a Claude Code session of the same last activity are listed Codex first", (t) => {
