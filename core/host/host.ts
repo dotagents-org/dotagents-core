@@ -38,7 +38,9 @@ type Screen = {
   dispose(): void;
   loadAddon(addon: unknown): void;
 };
-type Session = { proc: PtyProcess | undefined; screen: Screen; serializer: { serialize(): string }; exitCode: number | null };
+// proc is the running agent's terminal; ended, the terminal of one that exited, still killed when its
+// session closes: on Windows ConPTY holds on to it until then.
+type Session = { proc: PtyProcess | undefined; ended?: PtyProcess; screen: Screen; serializer: { serialize(): string }; exitCode: number | null };
 type Message = { type: string; id: string; [key: string]: any };
 type Channel = { send(msg: object): void; close(): void; destroy(): void };
 // While snapshots are being taken, what the client would get waits in the queue of the latest one.
@@ -159,9 +161,14 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
     const session = sessions.get(id);
     if (!session) return;
     sessions.delete(id);
-    const { proc } = session;
+    const { proc, ended } = session;
     session.proc = undefined;
     proc?.kill();
+    try {
+      ended?.kill();
+    } catch {
+      // already gone
+    }
     session.screen.dispose();
   }
 
@@ -190,6 +197,7 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
     proc.onExit(({ exitCode }) => {
       if (session.proc !== proc) return;
       session.proc = undefined;
+      session.ended = proc;
       session.exitCode = exitCode;
       broadcast({ type: "exit", id: msg.id, exitCode });
     });
