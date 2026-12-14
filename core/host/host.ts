@@ -197,7 +197,8 @@ export async function createHost({ pty, socketPath, grace = GRACE, onExit = () =
     proc.onExit(({ exitCode }) => {
       if (session.proc !== proc) return;
       session.proc = undefined;
-      session.ended = proc;
+      // Windows only: elsewhere the pid may already belong to another process
+      if (process.platform === "win32") session.ended = proc;
       session.exitCode = exitCode;
       broadcast({ type: "exit", id: msg.id, exitCode });
     });
