@@ -468,3 +468,23 @@ test("a step failing after the slot was written, past the write itself, says so 
   });
   assert.equal(slotToken(home), "rt-personal1");
 });
+
+test("the switch command says what to do next only when a slot changed, not for a login saved to the vault", (t) => {
+  const home = machine(t);
+  login(path.join(home, ".claude"), path.join(home, ".claude.json"), "uuid-work", "work1");
+  login(path.join(home, ".claude-personal"), path.join(home, ".claude-personal", ".claude.json"), "uuid-personal", "personal1");
+  const next = /type continue in them/;
+  const cli = (...args: string[]) => spawnSync(process.execPath, [path.join(REPO, "cli.ts"), "switch", ...args, "--here"], { encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home, DOTAGENTS_STATE_DIR: path.join(home, "state") } });
+  const save = cli("--save", "work");
+  assert.equal(save.status, 0, save.stderr);
+  assert.doesNotMatch(save.stdout, next, "--save only fills the vault");
+  const personal = cli("personal");
+  assert.equal(personal.status, 0, personal.stderr);
+  assert.match(personal.stdout, next, "the slot changed");
+  // Claude Code renewed the slot's token: switching to the account already there saves it, and changes no slot
+  fs.writeFileSync(path.join(home, ".claude", ".credentials.json"), creds("personal2"));
+  const again = cli("personal");
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /already in the slot/);
+  assert.doesNotMatch(again.stdout, next, "nothing changed in the slot");
+});

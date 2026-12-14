@@ -7,7 +7,6 @@ import { switchProfile } from "../../../core/accounts/switch.ts";
 import { vaultDir } from "../../../core/accounts/vault.ts";
 import type { Command } from "../shared.ts";
 import fs from "node:fs";
-import { state } from "../../../core/state.ts";
 
 export const switchCommand: Command = {
   name: "switch",
@@ -39,9 +38,10 @@ export const switchCommand: Command = {
       return line();
     }
     header("switch", name ?? `--save ${args.save}`);
-    await switchProfile({ name, save: args.save, here: args.here, expect: args.expect });
+    const { slotChanged, otherChanged } = await switchProfile({ name, save: args.save, here: args.here, expect: args.expect });
     const profile = activeProfiles().find((p) => p.name === name);
     const done = (profile ? providerFor(profile) : providers()[0]).switched;
-    finish(name && state.counts.updated ? done : "");
+    // What to do next only when a slot changed: a login saved to the vault or a daemon restarted is no switch
+    finish(name && (slotChanged || otherChanged) ? done : "");
   },
 };

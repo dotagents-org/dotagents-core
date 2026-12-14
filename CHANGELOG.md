@@ -89,6 +89,7 @@ What changed for someone who updates a clone. The format follows [Keep a Changel
 
 ### Fixed
 
+- **`switch` says what comes next only when a slot changed.** A ChatGPT profile already in the slot, whose renewed login went to the vault or whose daemon restarted, no longer ends with the line about restarting the open Codex sessions.
 - **Codex session removal rechecks the selected side and its rollout inventory.** Deletion keeps the validated remote destination, refuses incomplete inventories, reads metadata up to 32 MiB, and keeps rollouts known to be open even when the process probe is incomplete.
 - **Remote Codex reads require a valid profile configuration.** The default folder is used only when no ChatGPT profile configures another one. The CLI reports unreadable or incompatible remote profiles.
 - **Bilateral switches use the account selected under the login lock.** Saving another login concurrently cannot change the account passed to the other side's check.
