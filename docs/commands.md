@@ -15,6 +15,7 @@ dotagents <command> [options]
 | [`profile list`](#dotagents-profile-list) | Lists the profiles and checks them. |
 | [`profile remove <name>`](#dotagents-profile-remove) | Forgets a profile; its saved login is kept. |
 | [`start [--port <n>]`](#dotagents-start) | Starts the accounts' local API on 127.0.0.1, live, which the dotagents sidebar reads. |
+| [`host <socket>`](#dotagents-host) | Runs the agents' terminals on a socket, for the dotagents sidebar, so they outlive a window reload. |
 | [`switch [<profile>] [--here] [--save <profile>]`](#dotagents-switch) | Puts a profile's login in its agent's slot, on both sides of the machine. |
 | [`login <profile> \| --all`](#dotagents-login) | Signs a profile in again on this side, keeping the new login in its vault. |
 | [`usage [--refresh] [--short] [--json] [--spend]`](#dotagents-usage) | Shows Claude and ChatGPT usage. `--spend` estimates what 1% costs from local transcripts, Claude's and Codex's. |
@@ -266,6 +267,21 @@ Every answer of the API and every event carries `"apiVersion": 3`, the format of
 ### In VS Code
 
 The accounts in VS Code are part of the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar): its first tab is every account (usage, state, the switch on both sides, the Desktop app), and the status bar shows the current account as the statusLine does. It reads this API, on the side of the window (in WSL for a WSL window). Earlier this came from a separate extension, `dotagents-accounts`, and `start` also served the panel as a page in the browser; both are gone.
+
+## dotagents host
+
+```bash
+dotagents host <socket>           # what the sidebar runs; not meant to be typed
+dotagents host <socket> --dry-run # says what it would do
+```
+
+The process that owns the agents' terminals: it starts Claude Code, Codex or a shell in a terminal (a pty), keeps a copy of each screen, and lets the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) draw them. A window reload ends the extension but not this process, so the agents keep working and the view redraws their screens when it comes back. With no client connected for a minute (the window was closed, not reloaded), it stops the agents and exits.
+
+The sidebar starts it, detached, when its window's host isn't running, one per workspace, on a socket of its own: a Unix socket in a folder only you can open (`$XDG_RUNTIME_DIR`, or the temporary folder, `dotagents-sidebar-<uid>/`), or a named pipe on Windows. Whoever reaches the socket types into the agents. A second `host` on a socket that answers gives way to it; a socket left by a host that crashed is replaced.
+
+It needs no VS Code: the terminals come from `@lydell/node-pty`, with prebuilt binaries for Linux, Windows and macOS on x64 and arm64. On a platform without one, every session says so. What it starts and why one failed go to `host.log` ([`logs`](#dotagents-logs)).
+
+The messages over the socket are lines of JSON, the ones the sidebar's own host spoke, so a sidebar of the same protocol reaches either. They are not a public API yet: the plan is a greeting with the version, and the agents' commands on top (`dotagents agent`).
 
 ## dotagents new
 
