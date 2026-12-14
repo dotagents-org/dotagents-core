@@ -18,6 +18,7 @@ import { state } from "../state.ts";
 import { HEAD_BYTES, clip, inside, parseLine } from "./jsonl.ts";
 import { type PeerRunning } from "./session-peer.ts";
 import { RECENT_MS, type Session } from "./session.ts";
+import type { SessionSource } from "./session-source.ts";
 
 // A config folder and the side it belongs to. peer: set for the other side's, whose paths have to
 // be translated to be reached from here.
@@ -249,3 +250,28 @@ export function deleteClaudeSession(s: Session, evenRunning: boolean, stop: Proc
   }
   return true;
 }
+
+// dirs is asked only when the sessions are listed, so a list that skips this agent reads nothing of it.
+export type ClaudeSourceConfig = { dirs: () => ConfigDir[]; running: ProcessProbe; peerRunning?: PeerRunning; fromPeer: ClaudeScanOptions["fromPeer"]; stop?: ProcessStopper };
+
+export const claudeSource = ({ dirs, running, peerRunning, fromPeer, stop = stopProcess }: ClaudeSourceConfig): SessionSource => ({
+  agent: "claude",
+  name: "Claude Code",
+  list: ({ under, now }) => listClaudeSessions(dirs(), { under, now, running, peerRunning, fromPeer }),
+  delete: (s, evenRunning) => deleteClaudeSession(s, evenRunning, stop),
+  // Its processes are asked of, here and (when its dotagents answers) on the other side, and a
+  // session that can't be asked about falls back on the time
+  unsure: () => false,
+  confirmable: () => true,
+  // Its process is closed first on this side; the other side's can't be reached from here
+  consequence(askable) {
+    if (!askable.length) return "";
+    const here = askable.filter((s) => s.pid !== null).length;
+    if (here === askable.length) return "Claude Code is closed first";
+    return here ? "Claude Code is closed first on this side, and on the other only its files go" : "Claude Code on the other side can't be closed from here: only its files go, close it there";
+  },
+  uncheckedNotice: (side) => ({
+    message: `couldn't ask ${side} which sessions run there`,
+    hint: `a session idle there for over ${RECENT_MS / 60_000} minutes counts as stopped; close it there first, and update dotagents there with: dotagents update`,
+  }),
+});

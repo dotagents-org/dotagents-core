@@ -110,3 +110,27 @@ test("account behavior is selected through provider adapters", () => {
   }
   assert.deepEqual(wrong, []);
 });
+
+// A session's behavior depends on its agent through its source (core/sessions/session-source.ts), so a
+// new source of sessions is one new implementation, not a new branch in every place that reads the agent:
+// a comparison with an agent's id, a `switch`, or asking a list of ids, on `agent` or `<expr>.agent`.
+test("session behavior is selected through session sources", () => {
+  const wrong: string[] = [];
+  const isAgent = (n: ts.Node) => (ts.isIdentifier(n) && n.text === "agent") || (ts.isPropertyAccessExpression(n) && n.name.text === "agent");
+  const isId = (n: ts.Node) => ts.isStringLiteralLike(n) && ["claude", "codex"].includes(n.text);
+  const comparisons = [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken];
+  for (const file of [...sources(path.join(REPO, "core")), ...sources(path.join(REPO, "surfaces"))]) {
+    const rel = path.relative(REPO, file).split(path.sep).join("/");
+    const ast = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+    const visit = (node: ts.Node) => {
+      const branches =
+        (ts.isBinaryExpression(node) && comparisons.includes(node.operatorToken.kind) && ((isAgent(node.left) && isId(node.right)) || (isAgent(node.right) && isId(node.left)))) ||
+        (ts.isSwitchStatement(node) && isAgent(node.expression)) ||
+        (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ["includes", "indexOf"].includes(node.expression.name.text) && node.arguments.some(isAgent) && ts.isArrayLiteralExpression(node.expression.expression));
+      if (branches) wrong.push(`${rel}:${ast.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+      ts.forEachChild(node, visit);
+    };
+    visit(ast);
+  }
+  assert.deepEqual(wrong, []);
+});

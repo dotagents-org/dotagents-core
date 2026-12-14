@@ -21,6 +21,7 @@ import { report } from "../output/output.ts";
 import { state } from "../state.ts";
 import { HEAD_BYTES, clip, inside, parseLine } from "./jsonl.ts";
 import { type Session, RECENT_MS } from "./session.ts";
+import type { SessionSource } from "./session-source.ts";
 
 // A remote Codex folder carries both the peer and the origin used to revalidate it.
 export type CodexDir = { side: string; home: string } & ({ peer?: never; origin?: never } | { peer: Peer; origin: NonNullable<Session["origin"]> });
@@ -349,3 +350,22 @@ export function deleteCodexSession(s: Session, evenRunning: boolean, codex: Code
   report("failed", s.file, `codex delete ${s.id} failed${peer ? ` on ${peer.name}` : ""}; delete it there with: codex delete ${s.id}`);
   return false;
 }
+
+// dirs is asked only when the sessions are listed, since the other side's folders are read to name them.
+export type CodexSourceConfig = { dirs: () => CodexDir[]; fromPeer: ScanOptions["fromPeer"]; delete?: CodexDelete; probe?: RolloutProbe };
+
+export const codexSource = ({ dirs, fromPeer, delete: del = codexDelete, probe }: CodexSourceConfig): SessionSource => ({
+  agent: "codex",
+  name: "Codex",
+  list: ({ under, now }) => listCodexSessions(dirs(), { under, now, fromPeer }),
+  delete: (s, evenRunning) => deleteCodexSession(s, evenRunning, del, probe),
+  // Told only where the processes can be seen (this side, on Linux and WSL)
+  unsure: (s) => !s.checked,
+  // One seen open is never deleted: only a person's word lets go one that can't be seen at all
+  confirmable: (s) => !s.checked && !s.rolloutOpen,
+  consequence: (askable) => (askable.length ? "Codex is not closed: codex delete may reach a conversation it still has open, so close it first" : ""),
+  uncheckedNotice: (side) => ({
+    message: `can't see which Codex conversations are open on ${side}`,
+    hint: "deleting one there needs your confirmation in a terminal (--yes doesn't give it), and Codex closed on it first",
+  }),
+});

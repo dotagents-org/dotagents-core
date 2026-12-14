@@ -9,7 +9,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { type Peer, machineFile, saveMachine } from "../../core/machine/machine-state.ts";
 import { codexRunning, openRollouts } from "../../core/sessions/codex-sessions.ts";
-import { type ConfigDir, deleteSession, fromPeer, listSessions, parseRunningIds, projectSlug, sessionFiles } from "../../core/sessions/sessions.ts";
+import { type ConfigDir, type Session, deleteSession, fromPeer, listSessions, parseRunningIds, projectSlug, sessionFiles, sessionSource, sessionSources } from "../../core/sessions/sessions.ts";
 
 test("peer running ids ignore non-id lines and CRLF", () => {
   assert.deepEqual([...parseRunningIds("noise\r\nAAAAAAAA-0000-0000-0000-000000000001\r\n bbbbbbbb-0000-0000-0000-000000000002 \r\n")], ["AAAAAAAA-0000-0000-0000-000000000001", "bbbbbbbb-0000-0000-0000-000000000002"]);
@@ -473,4 +473,54 @@ test("a Codex conversation with several rollouts (after a /revert) is one entry:
   const [one] = listSessions({ dirs: [], codex: [{ side: "Here", home }] }).filter((x) => x.id === C);
   assert.equal(listSessions({ dirs: [], codex: [{ side: "Here", home }] }).filter((x) => x.id === C).length, 1);
   assert.equal(one.bytes, fs.statSync(main).size * 2);
+});
+
+test("sessions rm --yes deletes the idle ones and keeps the running ones, saying what each agent's user must do", (t) => {
+  const s = setup(t);
+  const home = path.join(s.root, "home");
+  const dir: ConfigDir = { side: "Here", dir: path.join(home, ".claude") };
+  const idle = "11111111-0000-0000-0000-000000000001";
+  const busy = "22222222-0000-0000-0000-000000000002";
+  const idleFile = session(dir, idle, lines(s.ws, idle));
+  const busyFile = session(dir, busy, lines(s.ws, busy), { age: 0 });
+  const codex = codexHome(s.root, s.ws); // written just now: running, and seen so from here
+  const res = spawnSync(process.execPath, [path.join(REPO, "cli.ts"), "sessions", "rm", "11111111", "22222222", codex.C, "--yes"], {
+    encoding: "utf8",
+    env: { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codex.home, DOTAGENTS_STATE_DIR: path.join(s.root, "state") },
+  });
+  const out = res.stdout + res.stderr;
+  assert.ok(!fs.existsSync(idleFile), "the idle Claude Code session goes");
+  assert.ok(fs.existsSync(busyFile) && fs.existsSync(codex.main), "a running one stays, with or without --yes");
+  assert.match(out, /22222222 is still running; confirm in a terminal to delete it/);
+  assert.match(out, /019a0000 is still running; close it first/, "a Codex conversation seen open is never offered, even in a terminal");
+});
+
+test("each agent's source says what its sessions need before a deletion", () => {
+  assert.deepEqual(sessionSources().map((x) => [x.agent, x.name]), [["claude", "Claude Code"], ["codex", "Codex"]]);
+  const of = (extra: Partial<Session>) => ({ checked: true, pid: null, ...extra }) as Session;
+  const claude = sessionSource("claude");
+  const codex = sessionSource("codex");
+  // Claude Code: running is told everywhere (or falls back on the time), and a person's word lets it go
+  assert.deepEqual([claude.unsure(of({ checked: false })), claude.confirmable(of({ checked: false }))], [false, true]);
+  assert.equal(claude.consequence([]), "");
+  assert.equal(claude.consequence([of({ pid: 1 })]), "Claude Code is closed first");
+  assert.match(claude.consequence([of({ pid: 1 }), of({})]), /first on this side, and on the other only its files go/);
+  assert.match(claude.consequence([of({})]), /on the other side can't be closed from here/);
+  // Codex: unsure where its processes can't be seen; seen open, or seen at all, no word lets it go
+  assert.deepEqual([codex.unsure(of({ checked: false })), codex.confirmable(of({ checked: false }))], [true, true]);
+  assert.deepEqual([codex.unsure(of({})), codex.confirmable(of({}))], [false, false]);
+  assert.equal(codex.confirmable(of({ checked: false, rolloutOpen: true })), false);
+  assert.equal(codex.consequence([]), "");
+  assert.match(codex.consequence([of({})]), /^Codex is not closed/);
+  assert.match(claude.uncheckedNotice("Windows").message, /couldn't ask Windows/);
+  assert.match(codex.uncheckedNotice("Windows").message, /can't see which Codex conversations are open on Windows/);
+});
+
+test("a Codex and a Claude Code session of the same last activity are listed Codex first", (t) => {
+  const { root, ws, here } = setup(t);
+  const { home, C } = codexHome(root, ws);
+  const id = "11111111-0000-0000-0000-000000000001";
+  // Codex's conversation ends 2026-11-18T10:05:00Z
+  session(here, id, lines(ws, id).map((l) => ({ ...l, timestamp: "2026-11-18T10:05:00.000Z" })));
+  assert.deepEqual(listSessions({ dirs: [here], codex: [{ side: "Here", home }] }).map((x) => x.id).filter((x) => x === C || x === id), [C, id]);
 });

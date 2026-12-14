@@ -8,13 +8,14 @@
 // that side's dotagents (`sessions --running`), when the caller passes that adapter. Either way a
 // transcript written in the last RECENT_MS counts as running too.
 
-import { type CodexDelete, type CodexDir, type RolloutProbe, codexDelete, codexDirs, deleteCodexSession, listCodexSessions } from "./codex-sessions.ts";
-import { type ConfigDir, type ProcessStopper, claudeDirs, deleteClaudeSession, listClaudeSessions, projectSlug, runningIds, runningPids, sessionFiles, stopProcess } from "./claude-sessions.ts";
+import { type CodexDelete, type CodexDir, type RolloutProbe, codexDirs, codexSource } from "./codex-sessions.ts";
+import { type ConfigDir, type ProcessStopper, claudeDirs, claudeSource, projectSlug, runningIds, runningPids, sessionFiles, stopProcess } from "./claude-sessions.ts";
 import { type ProcessProbe, runningProcess } from "../claude-code.ts";
 import { type PeerRunning, fromPeer, parseRunningIds, peerRunning, peerRunningLater, thisSide } from "./session-peer.ts";
 import { RECENT_MS, type Session } from "./session.ts";
+import type { SessionSource } from "./session-source.ts";
 
-export { RECENT_MS, type Session, type ConfigDir, type ProcessStopper, type PeerRunning, fromPeer, parseRunningIds, peerRunning, peerRunningLater, projectSlug, runningIds, runningPids, sessionFiles, stopProcess };
+export { RECENT_MS, type Session, type SessionSource, type ConfigDir, type ProcessStopper, type PeerRunning, fromPeer, parseRunningIds, peerRunning, peerRunningLater, projectSlug, runningIds, runningPids, sessionFiles, stopProcess };
 
 export const configDirs = (): ConfigDir[] => claudeDirs(thisSide);
 
@@ -23,10 +24,25 @@ export const configDirs = (): ConfigDir[] => claudeDirs(thisSide);
 // agent: only that agent's sessions, the other's files never read.
 export type ListOptions = { dirs?: ConfigDir[]; codex?: CodexDir[]; agent?: Session["agent"]; under?: string; now?: number; running?: ProcessProbe; peerRunning?: PeerRunning; warn?: (message: string) => void };
 
+export type DeleteOptions = { evenRunning?: boolean; stop?: ProcessStopper; codex?: CodexDelete; probe?: RolloutProbe };
+
+// The sources of sessions, one per agent. A new one (the host's, say) is one more entry here.
+function sources({ dirs, codex, running = runningProcess, peerRunning: askPeer, warn }: ListOptions = {}, { stop, codex: del, probe }: DeleteOptions = {}): SessionSource[] {
+  return [
+    claudeSource({ dirs: () => dirs ?? configDirs(), running, peerRunning: askPeer, fromPeer, stop }),
+    codexSource({ dirs: () => codex ?? (dirs ? [] : codexDirs(thisSide, warn)), fromPeer, delete: del, probe }),
+  ];
+}
+
+// The sources as the surfaces ask about them: what each is called, and what its deletion needs.
+export const sessionSources = (): SessionSource[] => sources();
+export const sessionSource = (agent: Session["agent"]): SessionSource => sources().find((source) => source.agent === agent)!;
+
 // Every session of the config folders, newest first; under: only those started inside that folder.
-export function listSessions({ dirs, codex, agent, under, now = Date.now(), running = runningProcess, peerRunning: askPeer, warn }: ListOptions = {}): Session[] {
-  const list: Session[] = agent === "claude" ? [] : listCodexSessions(codex ?? (dirs ? [] : codexDirs(thisSide, warn)), { under, now, fromPeer });
-  if (agent !== "codex") list.push(...listClaudeSessions(dirs ?? configDirs(), { under, now, running, peerRunning: askPeer, fromPeer }));
+export function listSessions(options: ListOptions = {}): Session[] {
+  const { agent, under, now = Date.now() } = options;
+  // Codex first, as the ties of the sort have always come out
+  const list = [...sources(options)].reverse().filter((source) => !agent || source.agent === agent).flatMap((source) => source.list({ under, now }));
   // By the last activity the transcript records: a session that closes writes a few records late
   // (its title, its cost), so the file's time is not when the work stopped.
   const last = (s: Session) => (s.ended && Date.parse(s.ended)) || s.mtime;
@@ -35,6 +51,6 @@ export function listSessions({ dirs, codex, agent, under, now = Date.now(), runn
 
 // Deletes a session's files through its agent. Honors --dry-run; what is already gone is left alone,
 // so it can run again.
-export function deleteSession(s: Session, { evenRunning = false, stop = stopProcess, codex = codexDelete, probe }: { evenRunning?: boolean; stop?: ProcessStopper; codex?: CodexDelete; probe?: RolloutProbe } = {}) {
-  return s.agent === "codex" ? deleteCodexSession(s, evenRunning, codex, probe) : deleteClaudeSession(s, evenRunning, stop);
+export function deleteSession(s: Session, { evenRunning = false, ...options }: DeleteOptions = {}) {
+  return sources({}, options).find((source) => source.agent === s.agent)!.delete(s, evenRunning);
 }

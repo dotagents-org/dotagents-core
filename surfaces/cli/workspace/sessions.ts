@@ -6,7 +6,7 @@ import type { AccountLabels } from "../../../skills/archive/scripts/archive-sess
 import { accountColors, accountLabels } from "../../../core/accounts/account-labels.ts";
 import { UsageError } from "../../../core/common.ts";
 import { checkWarn, displayPath, fancy, finish, header, ink, interactive, line, report, section, tone } from "../../../core/output/output.ts";
-import { RECENT_MS, type Session, deleteSession, listSessions, peerRunning, runningIds } from "../../../core/sessions/sessions.ts";
+import { type Session, deleteSession, listSessions, peerRunning, runningIds, sessionSource, sessionSources } from "../../../core/sessions/sessions.ts";
 import { state } from "../../../core/state.ts";
 import { plural, type Command, type Context, fitHint, workspaceArg } from "../shared.ts";
 import { loadPrompts } from "../prompts.ts";
@@ -31,7 +31,7 @@ function accountsShort(s: Session, labels: AccountLabels) {
   return s.accounts.length > 1 ? `${names} (shared)` : names;
 }
 
-const agentName = (s: Session) => (s.agent === "codex" ? "Codex" : "Claude Code");
+const agentName = (s: Session) => sessionSource(s.agent).name;
 
 function details(s: Session, labels: AccountLabels, withProject: boolean) {
   return [agentName(s), s.side, accountsShort(s, labels), size(s.bytes), withProject ? displayPath(s.localCwd ?? s.cwd ?? "?") : "", s.running ? "running" : ""].filter(Boolean).join("  ");
@@ -78,8 +78,10 @@ const scope = (ctx: Context) => (ctx.args.all ? undefined : workspaceArg(ctx));
 // --agent claude|codex: only that agent's sessions
 function agentArg(ctx: Context): Session["agent"] | undefined {
   const agent = ctx.args.agent;
-  if (agent !== undefined && agent !== "claude" && agent !== "codex") throw new UsageError(`--agent is claude or codex, not ${agent}`);
-  return agent;
+  if (agent === undefined) return undefined;
+  const source = sessionSources().find((s) => s.agent === agent);
+  if (!source) throw new UsageError(`--agent is ${sessionSources().map((s) => s.agent).join(" or ")}, not ${agent}`);
+  return source.agent;
 }
 
 export const sessions: Command = {
@@ -113,17 +115,15 @@ export const sessions: Command = {
   },
 };
 
-// A side whose sessions can't be looked into: said once, before anything is picked. Claude Code's from the
-// other side are asked of that side's dotagents, and fall back on the time; Codex's can't be seen at all
-// there (or on Windows), so deleting one asks for a confirmation in a terminal, which --yes never gives.
+// A side whose sessions can't be looked into: said once per agent, before anything is picked.
+// What each agent can't be asked, and what that means for deleting its sessions, is its source's to say.
 function warnUnchecked(list: Session[]) {
-  const claude = [...new Set(list.filter((s) => s.agent === "claude" && !s.checked).map((s) => s.side))];
-  for (const side of claude) {
-    checkWarn(`couldn't ask ${side} which sessions run there`, `a session idle there for over ${RECENT_MS / 60_000} minutes counts as stopped; close it there first, and update dotagents there with: dotagents update`);
-  }
-  const codex = [...new Set(list.filter((s) => s.agent === "codex" && !s.checked).map((s) => s.side))];
-  for (const side of codex) {
-    checkWarn(`can't see which Codex conversations are open on ${side}`, "deleting one there needs your confirmation in a terminal (--yes doesn't give it), and Codex closed on it first");
+  for (const source of sessionSources()) {
+    const sides = [...new Set(list.filter((s) => s.agent === source.agent && !s.checked).map((s) => s.side))];
+    for (const side of sides) {
+      const { message, hint } = source.uncheckedNotice(side);
+      checkWarn(message, hint);
+    }
   }
 }
 
@@ -199,31 +199,23 @@ export const sessionsRm: Command = {
     }
 
     // A running session goes only when the user says so in a terminal, its Claude Code ended first on
-    // this side. --yes doesn't answer this one. A Codex conversation dotagents can't see the processes
-    // of (the other side, Windows) can't be said stopped: it asks like a running one. One it sees open
-    // here is never asked about: close it first.
-    const unsure = (s: Session) => s.agent === "codex" && !s.checked;
-    const running = chosen.filter((s) => s.running || unsure(s));
+    // this side. --yes doesn't answer this one. What counts as possibly running, and whether a person's
+    // word can let one go (Codex's, seen open here, never can: close it first), is each agent's to say.
+    const sourceOf = (s: Session) => sessionSource(s.agent);
+    const running = chosen.filter((s) => s.running || sourceOf(s).unsure(s));
     const doomed = chosen.filter((s) => !running.includes(s));
     let alsoRunning: Session[] = [];
     if (running.length && ask_) {
-      const askable = running.filter((s) => s.agent !== "codex" || (unsure(s) && !s.rolloutOpen));
-      // What happens to each agent's: Claude Code's process is closed first on this side; Codex's can't be
-      // closed by dotagents, and its delete may reach a conversation a running Codex owns
-      const claude = askable.filter((s) => s.agent === "claude");
-      const codex = askable.filter((s) => s.agent === "codex");
-      const here = claude.filter((s) => s.pid !== null).length;
-      const what = [
-        claude.length ? (here === claude.length ? "Claude Code is closed first" : here ? "Claude Code is closed first on this side, and on the other only its files go" : "Claude Code on the other side can't be closed from here: only its files go, close it there") : "",
-        codex.length ? "Codex is not closed: codex delete may reach a conversation it still has open, so close it first" : "",
-      ].filter(Boolean).join("; ");
+      const askable = running.filter((s) => sourceOf(s).confirmable(s));
+      // What happens to each agent's: told by its source, from the sessions it owns
+      const what = sessionSources().map((source) => source.consequence(askable.filter((s) => s.agent === source.agent))).filter(Boolean).join("; ");
       const word = askable.some((s) => s.running) ? "still running" : "possibly still open";
       if (askable.length && (await ask(`${plural(askable.length, "session")} ${askable.length === 1 ? "is" : "are"} ${word}. Delete ${askable.length === 1 ? "it" : "them"} anyway? (${what})`, false))) alsoRunning = askable;
     }
     const kept = running.filter((s) => !alsoRunning.includes(s));
     if (kept.length) section("Plan");
     for (const s of kept) {
-      const why = s.agent === "codex" && (s.checked || s.rolloutOpen) ? "close it first" : ask_ ? "kept, as answered" : "confirm in a terminal to delete it";
+      const why = !sourceOf(s).confirmable(s) ? "close it first" : ask_ ? "kept, as answered" : "confirm in a terminal to delete it";
       report("skipped", s.file, `${s.id.slice(0, 8)} ${s.running ? "is still running" : "may still be open"}; ${why}`);
     }
     doomed.push(...alsoRunning);
