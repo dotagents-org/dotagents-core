@@ -7,7 +7,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { installCodex, verifyCodexConfig } from "../../core/accounts/providers/codex-config.ts";
 import { state } from "../../core/state.ts";
-import { REPO, quiet } from "../helpers.ts";
+import { REPO, quiet, withConfig } from "../helpers.ts";
 
 // This side's home with CODEX_HOME unset, and another home standing for the other side, which
 // install never writes.
@@ -132,6 +132,23 @@ test("check fails on a missing or old file, warns on an override, passes after i
   quiet();
   verifyCodexConfig(REPO, { onPath: never });
   assert.equal(state.problems, 1);
+});
+
+test("check passes after install when the configuration is checked out in CRLF", (t) => {
+  const { home } = sides(t);
+  fs.mkdirSync(path.join(home, ".codex"));
+  const config = fs.mkdtempSync(path.join(os.tmpdir(), "dotagents-crlf-config-"));
+  t.after(() => fs.rmSync(config, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(config, "global"));
+  fs.mkdirSync(path.join(config, "rules"));
+  fs.writeFileSync(path.join(config, "global", "instructions.md"), "# Global instructions\r\n\r\nReply briefly.\r\n");
+  fs.writeFileSync(path.join(config, "rules", "commits.md"), "# Commits\r\n\r\nOne line.\r\n");
+  withConfig(t, config);
+  quiet();
+  installCodex(REPO, { onPath: never });
+  quiet();
+  verifyCodexConfig(REPO, { onPath: never });
+  assert.equal(state.problems, 0);
 });
 
 test("check says nothing when Codex isn't installed", (t) => {
