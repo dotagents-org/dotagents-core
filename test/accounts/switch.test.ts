@@ -473,7 +473,7 @@ test("the switch command says what to do next only when a slot changed, not for 
   const home = machine(t);
   login(path.join(home, ".claude"), path.join(home, ".claude.json"), "uuid-work", "work1");
   login(path.join(home, ".claude-personal"), path.join(home, ".claude-personal", ".claude.json"), "uuid-personal", "personal1");
-  const next = /type continue in them/;
+  const next = /then choose Continue, and don't ask again/;
   const cli = (...args: string[]) => spawnSync(process.execPath, [path.join(REPO, "cli.ts"), "switch", ...args, "--here"], { encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home, DOTAGENTS_STATE_DIR: path.join(home, "state") } });
   const save = cli("--save", "work");
   assert.equal(save.status, 0, save.stderr);

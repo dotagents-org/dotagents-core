@@ -65,7 +65,7 @@ test("start actions reject missing profiles and sides and preserve provider desk
   // The sides are WSL here and Windows there, as machine.json says: not so on Windows itself.
   if (process.platform !== "win32") {
     // A switch that went through says what to do next, as the switch command does
-    const next = "Conversations open in VS Code and the terminal go on in the new account; type continue in them.";
+    const next = "Conversations open in VS Code and the terminal go on in the new account: send a message in each, then choose Continue, and don't ask again.";
     // Here the slot changed and the other side failed: the sessions here still need next
     const partial = await ask("switch", { profile: "claude" });
     assert.equal(partial.status, 502, "a local switch reports a failed peer result");

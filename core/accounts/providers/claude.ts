@@ -206,7 +206,7 @@ const claude: Provider = {
     const known = knownLogin(p);
     return refusedLogin(p.name, slot && known && slot.id === known.id ? slot : known);
   },
-  switched: "Conversations open in VS Code and the terminal go on in the new account; type continue in them.",
+  switched: "Conversations open in VS Code and the terminal go on in the new account: send a message in each, then choose Continue, and don't ask again.",
   signInHint: (name) => `sign it in with: dotagents login ${name}`,
   addHint: (name) => `Sign it in with: dotagents login ${name}`,
   unknownSlotHint: "The slot holds an account no profile knows: dotagents switch --save <profile>",
