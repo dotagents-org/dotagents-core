@@ -188,7 +188,7 @@ export function verifySkills(repo: string, ws: string) {
   }
 
   for (const name of lock ?? []) {
-    checkItem(fs.existsSync(path.join(dir, name, "SKILL.md")), `skills-lock.json: ${name} is installed`, "listed in the lock but missing; run: npx skills experimental_install");
+    checkItem(fs.existsSync(path.join(dir, name, "SKILL.md")), `skills-lock.json: ${name} is installed`, "listed in the lock but missing; run: npx skills install");
   }
 
   // Read from the installed folders, so a third-party skill is judged by the version in place.

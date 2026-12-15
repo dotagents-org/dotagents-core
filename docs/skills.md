@@ -22,7 +22,7 @@ app-workspace/
 └── .claude/skills → .agents/skills
 ```
 
-`skills-lock.json` sits at the workspace root because `npx skills` writes it where it runs, and `npx skills update` and `npx skills experimental_install` look for it there.
+`skills-lock.json` sits at the workspace root because `npx skills` writes it where it runs, and `npx skills update` and `npx skills install` look for it there.
 
 ## Skills that call other skills
 

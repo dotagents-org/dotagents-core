@@ -8,7 +8,7 @@
 
 **`.claude/skills` is "a copied folder, not a link".** Something created a real `.claude/skills` folder, for example `npx skills add` run before `init`. Move its contents to `.agents/skills/`, delete the folder and run `dotagents init` again.
 
-**"skills-lock.json: X is installed" fails.** The lock lists a third-party skill whose folder is gone. Run `npx skills experimental_install` at the workspace root.
+**"skills-lock.json: X is installed" fails.** The lock lists a third-party skill whose folder is gone. Run `npx skills install` at the workspace root.
 
 **"is a link to the dotagents repository" fails.** One of the own skills is a copy instead of a link. Delete the copy (move it aside first if it has changes worth keeping) and run `dotagents init <workspace> --skills <name>`.
 
@@ -33,5 +33,5 @@ git rm -r --cached AGENTS.md .claude
 - **Windows links.** File symlinks need administrator rights or Developer Mode, so files are copied and folders become junctions. Junctions store absolute paths: after moving the clone or a workspace, run the commands again.
 - **Settings changed inside the apps.** On Windows the settings are copies, so a setting changed in Claude Code makes the profile's file differ from the repository's. `install` keeps that copy and says so, and `profile list` warns; `dotagents settings pull` brings the change into the repository (commit it, then `install` takes it to the other profiles). On Linux and macOS the apps write through the link, so the change shows up in `git diff`.
 - **Run the agents from the workspace root.** Inside one of the repositories, Claude Code looks for skills and `AGENTS.md` only up to that repository's root, and don't see the workspace's `.agents/`.
-- **`npx skills experimental_install`** is how the skills CLI 1.7 restores from the lock. The name may change in later versions.
+- **`npx skills install`** is how the skills CLI restores from the lock since 1.11; 1.7 to 1.10 named it `experimental_install`, which 1.11 still accepts as `install` but without `-y`.
 - **Hooks, subagents and MCP servers** are described by the `.agents/` standard, but dotagents doesn't generate them. A project's MCP servers go in its `.mcp.json`.

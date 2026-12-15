@@ -92,6 +92,7 @@ What changed for someone who updates a clone. The format follows [Keep a Changel
 
 ### Fixed
 
+- **Restoring third-party skills names `npx skills install`.** The skills CLI 1.11 renamed `experimental_install` to `install`, without `-y`; `check`'s hint for a skill missing from the lock and the docs now give the new command.
 - **`switch` says what comes next only when a slot changed.** A ChatGPT profile already in the slot, whose renewed login went to the vault or whose daemon restarted, no longer ends with the line about restarting the open Codex sessions.
 - **Codex session removal rechecks the selected side and its rollout inventory.** Deletion keeps the validated remote destination, refuses incomplete inventories, reads metadata up to 32 MiB, and keeps rollouts known to be open even when the process probe is incomplete.
 - **Remote Codex reads require a valid profile configuration.** The default folder is used only when no ChatGPT profile configures another one. The CLI reports unreadable or incompatible remote profiles.

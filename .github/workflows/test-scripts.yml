@@ -84,7 +84,7 @@ jobs:
           dotagents check "$ws"
           rm -rf "$ws/.agents/skills/humanizer"
           ! dotagents check "$ws"
-          (cd "$ws" && npx -y skills experimental_install -y)
+          (cd "$ws" && npx -y skills install)
           dotagents check "$ws"
 
       - name: dotagents update --all refreshes registered workspaces

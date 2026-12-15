@@ -53,7 +53,7 @@ git clone git@github.com:<you>/dotagents-core.git dotagents/dotagents-core
 cd dotagents/dotagents-core && npm install && npm link && dotagents install
 # for each workspace copied or cloned to this machine (links don't travel with the files):
 dotagents init <workspace>
-cd <workspace> && npx skills experimental_install   # third-party skills, from the lock
+cd <workspace> && npx skills install   # third-party skills, from the lock
 ```
 
 ## Everything up to date

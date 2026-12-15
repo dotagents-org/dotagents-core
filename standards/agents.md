@@ -183,7 +183,7 @@ subagents in 4.6%. A mechanism nobody uses is only maintenance.
   root, never from inside `.agents/`, or the installer creates `.agents/.agents/`. They are
   copied into `.agents/skills/`, recorded in `skills-lock.json` and never edited by hand:
   the next update undoes the edit. `npx skills update -p` updates them, and
-  `npx skills experimental_install` restores them from the lock (after a fresh clone, for
+  `npx skills install` restores them from the lock (after a fresh clone, for
   example).
 - A third-party skill never has the same name as a skill from the `dotagents` repository, and
   a skill from the repository is never installed with `npx skills` (that would make a copy
