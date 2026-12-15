@@ -493,7 +493,10 @@ test("sessions rm --yes deletes the idle ones and keeps the running ones, saying
   assert.ok(!fs.existsSync(idleFile), "the idle Claude Code session goes");
   assert.ok(fs.existsSync(busyFile) && fs.existsSync(codex.main), "a running one stays, with or without --yes");
   assert.match(out, /22222222 is still running; confirm in a terminal to delete it/);
-  assert.match(out, /019a0000 is still running; close it first/, "a Codex conversation seen open is never offered, even in a terminal");
+  // Where the processes can be seen (Linux: /proc), one seen open is never offered, even in a terminal;
+  // elsewhere whether Codex has it open is unknown, so only a person's confirmation would let it go
+  if (process.platform === "linux") assert.match(out, /019a0000 is still running; close it first/, "a Codex conversation seen open is never offered, even in a terminal");
+  else assert.match(out, /019a0000 is still running; confirm in a terminal to delete it/);
 });
 
 test("each agent's source says what its sessions need before a deletion", () => {

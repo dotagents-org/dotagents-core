@@ -177,8 +177,15 @@ test("POST /api/sessions/delete deletes a session, and refuses a running one wit
   assert.ok(fs.existsSync(s.files.busy));
   assert.deepEqual(s.deleted, []);
   const codex = await s.call("POST", "sessions/delete", { id: CODEX, agent: "codex" });
-  assert.deepEqual([codex.status, codex.body.ok], [200, true]);
-  assert.deepEqual(s.deleted, [CODEX], "through Codex's own delete");
+  if (process.platform === "linux") {
+    assert.deepEqual([codex.status, codex.body.ok], [200, true]);
+    assert.deepEqual(s.deleted, [CODEX], "through Codex's own delete");
+  } else {
+    // Without /proc, whether Codex has it open is unknown, and the API never gives a person's confirmation
+    assert.equal(codex.status, 409);
+    assert.equal(codex.body.detail, "019a0000 may still be open; confirm in a terminal to delete it");
+    assert.deepEqual(s.deleted, []);
+  }
   // Gone now
   assert.equal((await s.call("POST", "sessions/delete", { id: CLAUDE_OLD, agent: "claude" })).status, 404);
 });
