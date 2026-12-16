@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import { type Activity, signedIn, stateFile } from "../claude-code.ts";
 import { LABELS } from "./provider-labels.ts";
-import { type ProviderId, providerOf } from "../machine/machine-state.ts";
+import { type ProviderId, profileArg, providerOf } from "../machine/machine-state.ts";
 import type { Role } from "../output/theme.ts";
 
 export type UsageWindow = {
@@ -253,7 +253,7 @@ const pctSegment = (pct: number, role: Role): Segment => ({ text: `${String(pct)
 
 // What a profile without numbers says.
 function stateNote(a: ProfileUsage) {
-  if (a.state === "not-signed-in") return LABELS[providerOf(a)].noLogin(a.name);
+  if (a.state === "not-signed-in") return LABELS[providerOf(a)].noLogin(profileArg(a.name, providerOf(a)));
   if (a.state === "no-data") return `no data yet, run: dotagents usage --refresh${a.error ? ` (last try: ${a.error})` : ""}`;
   if (a.state === "other-account") return `the cache is another account's, run: dotagents usage --refresh${a.error ? ` (last try: ${a.error})` : ""}`;
   return null;

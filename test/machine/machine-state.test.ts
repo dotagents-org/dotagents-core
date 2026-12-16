@@ -82,8 +82,8 @@ test("profiles are added once, one of them the default, and removed", (t) => {
   // A new default takes the mark from the old one.
   saveProfile({ name: "personal", configDir: "/home/me/.claude-personal", color: "#000000", default: true });
   assert.deepEqual(loadProfiles().filter((a) => a.default).map((a) => a.name), ["personal"]);
-  assert.equal(removeProfile("work"), true);
-  assert.equal(removeProfile("work"), false);
+  assert.equal(removeProfile("work", "claude"), true);
+  assert.equal(removeProfile("work", "claude"), false);
   assert.deepEqual(loadProfiles().map((a) => a.name), ["personal"]);
 });
 
@@ -144,7 +144,7 @@ test("a ChatGPT profile raises the profiles file to version 3, and the Claude pa
   assert.deepEqual(file.profiles[1], { name: "codex-work", configDir: "/home/me/.codex", color: "#7B61A8", provider: "chatgpt" });
   assert.deepEqual(claudeProfiles().map((p) => p.name), ["work"]);
   assert.deepEqual(loadProfiles().map(providerOf), ["claude", "chatgpt"]);
-  removeProfile("codex-work");
+  removeProfile("codex-work", "chatgpt");
   assert.equal(JSON.parse(fs.readFileSync(profilesFile(), "utf8")).version, 1);
 });
 

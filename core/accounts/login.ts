@@ -6,11 +6,12 @@
 // Claude's that run out within a week or were refused, ChatGPT's with no copy saved or refused.
 
 import { saveToVault, putInSlot, switchHere } from "./switch.ts";
-import { type Profile, loadProfiles, sideName } from "../machine/machine-state.ts";
+import { type Profile, type ProviderId, findProfile, sideName } from "../machine/machine-state.ts";
 import { report, section } from "../output/output.ts";
 import { type Login, type Provider, type SignInContext, type SignInOptions, providerFor, providers } from "./providers.ts";
 
-export type LoginOptions = SignInOptions & { name?: string; all?: boolean };
+// provider: which provider's profile of that name, needed when two providers' profiles share it.
+export type LoginOptions = SignInOptions & { name?: string; all?: boolean; provider?: ProviderId };
 
 // The check that a login just signed in is the profile's account: not another profile's, and not
 // another account than the one already saved. Throws, after onMismatch, when it isn't.
@@ -23,9 +24,9 @@ function accept(provider: Provider, p: Profile, fresh: Login, who: string, onMis
   }
 }
 
-export async function loginProfile({ name, all = false, now = new Date(), ...options }: LoginOptions) {
+export async function loginProfile({ name, all = false, provider: id, now = new Date(), ...options }: LoginOptions) {
   if (!all && !name) throw new Error("Usage: dotagents login <profile>, or dotagents login --all");
-  const profile = !all && name ? loadProfiles().find((p) => p.name === name) : undefined;
+  const profile = !all && name ? findProfile(name, id) : undefined;
   if (name && !all && !profile) throw new Error(`There is no profile named ${name}`);
   // --all: each provider's due logins, Claude's first, each signed in its own way
   const work = all

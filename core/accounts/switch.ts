@@ -7,10 +7,10 @@
 
 import { spawnSync } from "node:child_process";
 import { log } from "../machine/log.ts";
-import { type Profile, loadMachine, loadProfiles, sideName } from "../machine/machine-state.ts";
+import { type Profile, type ProviderId, findProfile, loadMachine, profileArg, profileKey, sideName } from "../machine/machine-state.ts";
 import { peerInvocation } from "../machine/peer.ts";
 import { checkWarn, report, section } from "../output/output.ts";
-import { type Login, type Provider, type SwitchContext, type SwitchOptions, providerFor, providers } from "./providers.ts";
+import { type Login, type Provider, type SwitchContext, type SwitchOptions, providerById, providerFor, providers } from "./providers.ts";
 import { state } from "../state.ts";
 import { recordAccountChange } from "./usage-history.ts";
 import { vaultDir, withLoginLock } from "./vault.ts";
@@ -21,20 +21,22 @@ import { vaultDir, withLoginLock } from "./vault.ts";
 // Codex daemon's restart, say), and one that went through may have found it there already.
 // expect: the account the profile holds here, which the other side checks its profile of that name
 // holds too before it switches.
-export type PeerSwitch = (name: string, expect?: string) => { ok: boolean; detail: string; changed?: boolean } | null;
+export type PeerSwitch = (name: string, expect?: string, provider?: ProviderId) => { ok: boolean; detail: string; changed?: boolean } | null;
 
 // The report line the other side's switch prints when it wrote its slot: "updated  <slot>  (now x)"
 // plain, or with an icon, colors and no parentheses when that side draws for a terminal.
 export const slotChanged = (output: string) => /^\s*(?:\S\s+)?updated\s+\S.*\s\(?now /m.test(output.replace(/\x1b\[[0-9;]*m/g, "").replace(/\r/g, ""));
 
-export const peerSwitch: PeerSwitch = (name, expect) => {
+export const peerSwitch: PeerSwitch = (name, expect, provider) => {
   const peer = loadMachine().peer;
   if (!peer) return null;
   // The account the profile holds here goes on the command line, so the other side can refuse its profile
   // of that name when it holds another one. An id it can't be checked by (absent, not plain) is no
   // switch by name alone: refused here, nothing run there.
   if (!expect || !/^[A-Za-z0-9_-]+$/.test(expect)) return { ok: false, detail: `${peer.name}: can't tell which account ${name} holds here, so its profile there isn't switched`, changed: false };
-  const check = ` --expect ${expect}`;
+  // The provider too, for a name a Claude and a ChatGPT profile share there; a dotagents from before
+  // that knows --provider (from profile add) and ignores it in a switch
+  const check = ` --expect ${expect}${provider ? ` --provider ${provider}` : ""}`;
   const { command, args, cwd } = peerInvocation(`dotagents switch ${name} --here${check}`);
   const run = spawnSync(command, args, { encoding: "utf8", timeout: 60_000, windowsHide: true, cwd });
   const changed = slotChanged(`${run.stdout ?? ""}`);
@@ -53,11 +55,11 @@ export function peerFailure(output: string) {
 }
 
 // What the switch says when a provider refused a profile's login: the same words for both.
-const renewHint = (name: string) => `renew it, on ${sideName()}: dotagents login ${name}`;
+const renewHint = (name: string, provider: ProviderId) => `renew it, on ${sideName()}: dotagents login ${profileArg(name, provider)}`;
 
 // Keeps a login in the profile's vault, or says it is already there.
 export function saveToVault(provider: Provider, name: string, login: Login) {
-  const dir = vaultDir(name);
+  const dir = vaultDir(profileKey(name, provider.id));
   const known = provider.vaultLogin(name);
   // The account too: Claude keeps the seat (seatTier) there, which may change with the same tokens
   const same = known && known.text === login.text && known.id === login.id && JSON.stringify(known.account ?? null) === JSON.stringify(login.account ?? null);
@@ -94,7 +96,8 @@ export function putInSlot(provider: Provider, name: string, login: Login, option
 }
 
 // expect: the account the profile must hold here (the other side's switch passes it), refused otherwise.
-export type SwitchArgs = SwitchOptions & { name?: string; save?: string; here?: boolean; expect?: string; peer?: PeerSwitch };
+// provider: which provider's profile of that name, needed when two providers' profiles share it.
+export type SwitchArgs = SwitchOptions & { name?: string; save?: string; here?: boolean; expect?: string; provider?: ProviderId; peer?: PeerSwitch };
 
 // What a switch changed, for a caller that acts on it (the start API tells the sessions to restart):
 // this side's slot, and the other side's, whether or not its switch then failed. A vault updated with
@@ -104,9 +107,10 @@ export type SwitchResult = { slotChanged: boolean; otherChanged: boolean };
 
 // The profile's provider picks the slot: a switch touches only that provider's. A name no profile
 // has goes to the first provider, which says there is no such profile.
-export async function switchProfile({ name, save, here = false, expect, peer = peerSwitch, ...options }: SwitchArgs): Promise<SwitchResult> {
-  const profile = loadProfiles().find((p) => p.name === (name ?? save));
-  const provider = profile ? providerFor(profile) : providers()[0];
+export async function switchProfile({ name, save, here = false, expect, provider: id, peer = peerSwitch, ...options }: SwitchArgs): Promise<SwitchResult> {
+  const wanted = name ?? save;
+  const profile = wanted ? findProfile(wanted, id) : undefined;
+  const provider = profile ? providerFor(profile) : id ? providerById(id) : providers()[0];
   let written = false;
   let switched: ReturnType<typeof switchHere>;
   try {
@@ -123,7 +127,7 @@ export async function switchProfile({ name, save, here = false, expect, peer = p
   if (!switched || here || state.dryRun) return result;
   try {
     // The same name may be another account's profile there: it checks the account
-    const other = peer(switched.name, switched.account);
+    const other = peer(switched.name, switched.account, provider.id);
     if (!other) return result;
     section("Other side");
     report(other.ok ? (other.changed === false ? "ok" : "updated") : "failed", "switch", other.detail);
@@ -153,7 +157,7 @@ export function switchHere(provider: Provider, name: string | undefined, save: s
     if (!slot) throw new Error(provider.noSlotLogin());
     provider.checkSave?.(slot, save);
     const previous = provider.saved(profile);
-    if (!state.dryRun && previous && previous.id !== slot.id) recordAccountChange(save);
+    if (!state.dryRun && previous && previous.id !== slot.id) recordAccountChange(profileKey(save, provider.id));
     section("Vault");
     saveToVault(provider, save, slot);
     return null;
@@ -176,7 +180,7 @@ export function switchHere(provider: Provider, name: string | undefined, save: s
     written = putInSlot(provider, name, wanted, options);
   }
   try {
-    if (provider.refused(target)) checkWarn(`${name}'s login was refused by ${provider.labels.company}`, renewHint(name));
+    if (provider.refused(target)) checkWarn(`${name}'s login was refused by ${provider.labels.company}`, renewHint(name, provider.id));
   } catch (err) {
     throw written ? markSlotChanged(err) : err;
   }

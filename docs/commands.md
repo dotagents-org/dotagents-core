@@ -106,6 +106,7 @@ Then sign the profile in, once on each side: [`dotagents login personal`](#dotag
 - One profile of each provider is the default: the one the normal Desktop app opens (Claude Desktop for Claude, the ChatGPT app for ChatGPT).
 - `--provider chatgpt` makes it a ChatGPT account for Codex (ADR 0007), on `~/.codex` (or `CODEX_HOME`), with no Claude configuration (its record in `profiles.json` is version 2, see [The profiles file](profiles-file.md)). Sign it in once on each side with [`dotagents login <name>`](#dotagents-login). On Windows it gets a ChatGPT app of its own, as a Claude profile gets Claude Desktop: a launcher `chatgpt-desktop-<name>.vbs` and the Start menu shortcut "ChatGPT <Name>". The ChatGPT app runs Codex inside it, which reads its login from `CODEX_HOME`: the default profile's shortcut opens the normal app, on `~/.codex`, the slot, so it shows whichever ChatGPT account `switch` put there; any other profile's starts a second app with `--user-data-dir=%APPDATA%\ChatGPT-<name>` and `CODEX_HOME` set to `codex-home` inside that folder, where you sign in once, apart from the slot and the vault. The icon is `assets/chatgpt-<name>.ico` when the repository has one. It gets its own taskbar button and look as a Claude profile does: the shortcut's AppUserModelID is `dotagents.chatgpt.<name>`, and the same watcher (`claude-taskbar.ps1`, started with `-Exe ChatGPT.exe`) gives the instance's windows that ID, the title "ChatGPT <Name>" and the icon. The notification-area icon stays the ChatGPT app's: the app registers it by a GUID, one for the executable, so every instance shares a single tray icon and there is none per profile to change.
 - `--color #RRGGBB` sets the profile's color in the listings and its avatar. Without it, profiles get `#D77655`, `#376B80`, `#7A5C9E`, `#B5607F`, `#6B7F4A` and `#5B6478`, in the order they are added. The avatar's shape comes from the profile's name, always the same.
+- A Claude and a ChatGPT profile may have the same name: one person's account at each company (`dotagents profile add turing` and `dotagents profile add turing --provider chatgpt`). The second one takes the first one's color. Two profiles of one provider can't. A command that names such a profile (`switch`, `login`, `profile remove`) needs `--provider claude` or `--provider chatgpt`, and stops and says so without it. Their files are kept apart: a Claude profile's under its name, a ChatGPT profile's under `<name>.chatgpt` in the vault and the usage folder; `install` moves the files of a ChatGPT profile from before.
 
 ## dotagents profile list
 
@@ -115,6 +116,7 @@ Lists the profiles (color, default, the e-mail of the saved login, its plan as t
 
 ```bash
 dotagents profile remove personal
+dotagents profile remove turing --provider chatgpt   # a name a Claude and a ChatGPT profile share
 ```
 
 Forgets the profile and, on Windows, deletes its Desktop launcher and Start menu shortcut. Its saved login (the vault) and the Desktop data folder, with the app's sign-in and chats, stay; delete them by hand if you want them gone.
@@ -126,11 +128,12 @@ dotagents switch                   # which profile ~/.claude holds now
 dotagents switch personal          # put personal's login there, on WSL and on Windows
 dotagents switch personal --here   # only on this side
 dotagents switch --save work       # the login now in ~/.claude (after a /login) is work's
+dotagents switch turing --provider chatgpt   # a name a Claude and a ChatGPT profile share
 ```
 
 For one person who holds several Claude seats (ADR 0004 in the workspace's `.artifacts/decisions/`). Each side of the machine has one slot, `~/.claude` (its `.credentials.json`) with the `oauthAccount` block of `~/.claude.json`; the command line, the VS Code extension and the Desktop's Code tab in WSL mode read it, so they change together, and an open conversation can go on in the new account. Claude Code asks first (since 2.1.333 in the terminal; since 2.1.347, rolling out, also in its VS Code extension and background sessions): the next message you send is not sent, and **This session belongs to another account** offers to exit, to change the login back, to continue in a copy, or to continue here. Pick **Continue, and don't ask again** for your own accounts, then send the message again; Claude Code remembers each pair in one direction only, so it asks once for each direction. Continuing shares the conversation's history, the files Claude read included, with the new account. A conversation from an organization that keeps conversations for a limited time continues only in a copy. dotagents doesn't turn this question off (`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` would), since it also guards against an account of another organization; `claude -p` stops instead of asking, unless given `--allow-account-switch`.
 
-Every account's login is kept in a vault, one per profile and side, in `~/.config/dotagents/vault/<profile>/`, readable only by you. A switch:
+Every account's login is kept in a vault, one per profile and side, in `~/.config/dotagents/vault/<profile>/` (`<profile>.chatgpt/` for a ChatGPT profile), readable only by you. A switch:
 
 1. saves the login in the slot back to its profile's vault, since Claude Code may have renewed the token, and saves it again if a running session renews it while the switch runs;
 2. writes the chosen profile's login into the slot, each file whole and in one step, leaving the rest of `~/.claude.json` as it is;
@@ -155,6 +158,7 @@ Codex sessions already open (the terminal, the extension, the desktop app) stay 
 ```bash
 dotagents login personal   # sign personal in again on this side
 dotagents login --all      # every profile whose login runs out, was refused or isn't saved
+dotagents login turing --provider chatgpt   # a name a Claude and a ChatGPT profile share
 ```
 
 A login lasts a few weeks, and no renewal extends it: `profile list` says when each one runs out. `login` signs a profile in again through this side's slot:

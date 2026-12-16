@@ -1,5 +1,5 @@
 // Where a Codex profile's login is, and whose it is: the slot, <CODEX_HOME>/auth.json, and the
-// vault's copy, <state>/vault/<profile>/auth.json. The file is read only to tell whose login it is,
+// vault's copy, <state>/vault/<profile>.chatgpt/auth.json. The file is read only to tell whose login it is,
 // and never printed.
 
 import { hashMark } from "../usage-record.ts";
@@ -7,12 +7,15 @@ import { hashMark } from "../usage-record.ts";
 import fs from "node:fs";
 import path from "node:path";
 import type { Login } from "../providers.ts";
-import { type Profile, loadProfiles, providerOf } from "../../machine/machine-state.ts";
+import { type Profile, loadProfiles, profileKey, providerOf } from "../../machine/machine-state.ts";
 import { vaultDir } from "../vault.ts";
 import { codexHome } from "./codex-config.ts";
 
 export const slotFile = () => path.join(codexHome(), "auth.json");
-export const vaultFile = (name: string) => path.join(vaultDir(name), "auth.json");
+// A ChatGPT profile's files are kept under <name>.chatgpt (profileKey), apart from a Claude
+// profile's of the same name.
+export const codexKey = (name: string) => profileKey(name, "chatgpt");
+export const vaultFile = (name: string) => path.join(vaultDir(codexKey(name)), "auth.json");
 
 // A login: the file as Codex wrote it, and who it is. id: the person (chatgpt_user_id); the
 // workspace's account_id is the same for every seat in it, so it can't tell two seats apart.

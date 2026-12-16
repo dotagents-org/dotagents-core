@@ -12,7 +12,7 @@ import path from "node:path";
 import { CREDENTIAL_VARIABLES, defaultConfigDir, stateFile } from "../../claude-code.ts";
 import { samePath } from "../../common.ts";
 import { LABELS } from "../provider-labels.ts";
-import { type Peer, peerStateDir, claudeProfiles, loadMachine, sideName } from "../../machine/machine-state.ts";
+import { type Peer, peerStateDir, claudeProfiles, loadMachine, profileArg, sideName } from "../../machine/machine-state.ts";
 import { checkItem, checkWarn, displayPath, report, section } from "../../output/output.ts";
 import type { Provider } from "../providers.ts";
 import { readClaudeSlots, readClaudeUsage } from "./claude-snapshot.ts";
@@ -53,7 +53,7 @@ function peerLogins(peer: Peer, uuids: Map<string, string>) {
 }
 
 // Each side signs in on its own, so the hint names the side to run it on.
-const renewHint = (name: string, side: string) => `renew it, on ${side}: dotagents login ${name}`;
+const renewHint = (name: string, side: string) => `renew it, on ${side}: dotagents login ${profileArg(name, "claude")}`;
 
 // Whether Anthropic refused this login: the live usage marks the profile with the login it was
 // refused (refused in <state>/usage/<profile>.json, core/accounts/providers/claude-usage.ts). A token revoked
@@ -178,7 +178,7 @@ const claude: Provider = {
   },
 
   noSlotLogin: () => "There is no login in the slot to save; sign in with: claude auth login",
-  noSavedLogin: (name) => `There is no login saved for ${name}: put it in the slot with claude auth login, then run dotagents switch --save ${name}`,
+  noSavedLogin: (name) => `There is no login saved for ${name}: put it in the slot with claude auth login, then run dotagents switch --save ${profileArg(name, "claude")}`,
   beforeLeave(slot, wanted, _name, ctx) {
     if (slot.id === wanted.id) return true;
     const owner = ownerOf(slot.id);
@@ -207,8 +207,8 @@ const claude: Provider = {
     return refusedLogin(p.name, slot && known && slot.id === known.id ? slot : known);
   },
   switched: "Conversations open in VS Code and the terminal go on in the new account: send a message in each, then choose Continue, and don't ask again.",
-  signInHint: (name) => `sign it in with: dotagents login ${name}`,
-  addHint: (name) => `Sign it in with: dotagents login ${name}`,
+  signInHint: (name) => `sign it in with: dotagents login ${profileArg(name, "claude")}`,
+  addHint: (name) => `Sign it in with: dotagents login ${profileArg(name, "claude")}`,
   unknownSlotHint: "The slot holds an account no profile knows: dotagents switch --save <profile>",
 
   usage: {

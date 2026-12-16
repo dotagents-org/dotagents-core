@@ -52,7 +52,7 @@ function machine(t: TestContext) {
   };
   const codex = (name: string, color: string, user: string, plan?: string, isDefault = false) => {
     saveProfile({ name, configDir: path.join(home, ".codex"), color, provider: "chatgpt", ...(isDefault ? { default: true } : {}) });
-    put(vault(name, "auth.json"), codexAuth(user, plan));
+    put(vault(`${name}.chatgpt`, "auth.json"), codexAuth(user, plan));
   };
   return { home, peer, claude, codex };
 }
@@ -124,14 +124,14 @@ test("this side's slot comes first and wins ties for the current account", (t) =
   assert.deepEqual(tied.profiles.filter((p) => p.provider === "chatgpt").map((p) => p.name), ["hopper", "dijkstra", "knuth"]);
   assert.deepEqual(tied.current.chatgpt, { profile: "hopper", state: "asleep" });
 
-  put(path.join(m.home, "state", "usage", "dijkstra.json"), JSON.stringify({ version: 1, provider: "chatgpt", fetchedAtMs: NOW.getTime() - 60_000, user: "user-dijkstra", plan: "team", windows: [{ kind: "session", pct: 100, resetsAt: Date.parse("2026-11-16T14:00:00Z") }] }));
+  put(path.join(m.home, "state", "usage", "dijkstra.chatgpt.json"), JSON.stringify({ version: 1, provider: "chatgpt", fetchedAtMs: NOW.getTime() - 60_000, user: "user-dijkstra", plan: "team", windows: [{ kind: "session", pct: 100, resetsAt: Date.parse("2026-11-16T14:00:00Z") }] }));
   assert.deepEqual(startAnswer(NOW, { up: () => true }).current.chatgpt, { profile: "dijkstra", state: "limit" });
 });
 
 test("the live usage's plan wins over the login's", (t) => {
   const m = machine(t);
   m.codex("hopper", "#7B61A8", "user-hopper", "team");
-  put(path.join(m.home, "state", "usage", "hopper.json"), JSON.stringify({ version: 1, provider: "chatgpt", fetchedAtMs: NOW.getTime() - 60_000, user: "user-hopper", plan: "pro", windows: [{ kind: "session", pct: 30, resetsAt: "2026-11-16T14:00:00Z" }], askedAtMs: NOW.getTime() - 60_000 }));
+  put(path.join(m.home, "state", "usage", "hopper.chatgpt.json"), JSON.stringify({ version: 1, provider: "chatgpt", fetchedAtMs: NOW.getTime() - 60_000, user: "user-hopper", plan: "pro", windows: [{ kind: "session", pct: 30, resetsAt: "2026-11-16T14:00:00Z" }], askedAtMs: NOW.getTime() - 60_000 }));
   const hopper = startAnswer(NOW).profiles.find((p) => p.name === "hopper")!;
   assert.equal(hopper.plan, "pro");
   assert.equal(hopper.state, "ok");
@@ -160,7 +160,7 @@ test("nothing in the answer carries a token or the ChatGPT user id", (t) => {
   m.claude("turing", "#D77655", "uuid-t", "team", true);
   m.codex("hopper", "#7B61A8", "user-hopper", "team");
   put(path.join(m.home, ".codex", "auth.json"), codexAuth("user-hopper", "team"));
-  put(path.join(m.home, "state", "usage", "hopper.json"), JSON.stringify({ version: 1, provider: "chatgpt", fetchedAtMs: NOW.getTime() - 60_000, user: "user-hopper", plan: "team", windows: [{ kind: "session", pct: 30, resetsAt: "2026-11-16T14:00:00Z" }], askedAtMs: NOW.getTime() - 60_000 }));
+  put(path.join(m.home, "state", "usage", "hopper.chatgpt.json"), JSON.stringify({ version: 1, provider: "chatgpt", fetchedAtMs: NOW.getTime() - 60_000, user: "user-hopper", plan: "team", windows: [{ kind: "session", pct: 30, resetsAt: "2026-11-16T14:00:00Z" }], askedAtMs: NOW.getTime() - 60_000 }));
   const text = JSON.stringify(startAnswer(NOW));
   for (const leak of [secret("turing"), secret("user-hopper"), "user-hopper", "uuid-t", "@example.com", "grant-"]) assert.equal(text.includes(leak), false, leak);
 });

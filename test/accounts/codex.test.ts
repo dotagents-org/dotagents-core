@@ -12,8 +12,9 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { codexLoginMark, codexSlotProfile } from "../../core/accounts/providers/codex-store.ts";
 import { readCodexSlots, readCodexUsage as codexUsage } from "../../core/accounts/providers/codex-usage.ts";
-import { loadProfiles, saveMachine, saveProfile, sideName } from "../../core/machine/machine-state.ts";
-import { setUpProfile, verifyLogins, verifyProfiles } from "../../core/accounts/profiles.ts";
+import { findProfile, loadProfiles, saveMachine, saveProfile, sideName } from "../../core/machine/machine-state.ts";
+import { dropProfile, setUpProfile, verifyLogins, verifyProfiles } from "../../core/accounts/profiles.ts";
+import { providerById } from "../../core/accounts/providers.ts";
 import { state } from "../../core/state.ts";
 import { loginProfile } from "../../core/accounts/login.ts";
 import { type PeerSwitch, type SlotWrittenError, switchProfile } from "../../core/accounts/switch.ts";
@@ -47,7 +48,7 @@ function auth(user: string, token: string, { grant = `grant-${user}`, refreshed 
 
 const slot = (home: string) => path.join(home, ".codex", "auth.json");
 const slotToken = (home: string) => JSON.parse(fs.readFileSync(slot(home), "utf8")).tokens.refresh_token;
-const vaultToken = (home: string, name: string) => JSON.parse(fs.readFileSync(path.join(home, "state", "vault", name, "auth.json"), "utf8")).tokens.refresh_token;
+const vaultToken = (home: string, name: string) => JSON.parse(fs.readFileSync(path.join(home, "state", "vault", `${name}.chatgpt`, "auth.json"), "utf8")).tokens.refresh_token;
 const signIn = (home: string, text: string) => {
   fs.mkdirSync(path.join(home, ".codex"), { recursive: true });
   fs.writeFileSync(slot(home), text);
@@ -73,7 +74,6 @@ test("profile add --provider chatgpt records the profile on ~/.codex, without to
   const profile = loadProfiles().find((p) => p.name === "lovelace");
   assert.deepEqual(profile && { provider: profile.provider, configDir: profile.configDir }, { provider: "chatgpt", configDir: path.join(home, ".codex") });
   assert.equal(fs.existsSync(path.join(home, ".claude", "CLAUDE.md")), false, "no Claude configuration was written");
-  assert.throws(() => setUpProfile(REPO, { name: "lovelace", desktop: null }), /already a chatgpt profile/);
   assert.throws(() => setUpProfile(REPO, { name: "x", provider: "gemini", desktop: null }), /not a provider/);
 });
 
@@ -145,8 +145,8 @@ test("the checklist names a Codex profile without a login and two holding the sa
   assert.match(JSON.stringify(events), /hopper has no saved login/);
   signIn(home, auth("user-hopper", "hopper1"));
   await switchProfile({ save: "hopper", peer: noPeer, codex: { daemon: () => null } });
-  fs.mkdirSync(path.join(home, "state", "vault", "dijkstra"), { recursive: true });
-  fs.writeFileSync(path.join(home, "state", "vault", "dijkstra", "auth.json"), auth("user-hopper", "copy"));
+  fs.mkdirSync(path.join(home, "state", "vault", "dijkstra.chatgpt"), { recursive: true });
+  fs.writeFileSync(path.join(home, "state", "vault", "dijkstra.chatgpt", "auth.json"), auth("user-hopper", "copy"));
   const again = quiet();
   verifyProfiles({ desktop: null });
   assert.match(JSON.stringify(again), /dijkstra and hopper hold the same account|hopper and dijkstra hold the same account/);
@@ -231,7 +231,7 @@ test("the start API lists the Codex profiles, without numbers, and which one is 
 // ── The checks of the logins ─────────────────────────────────────────────────────────────────
 const refuse = (home: string, name: string, text: string) => {
   fs.mkdirSync(path.join(home, "state", "usage"), { recursive: true });
-  fs.writeFileSync(path.join(home, "state", "usage", `${name}.json`), JSON.stringify({ version: 1, provider: "chatgpt", refused: codexLoginMark(text) }));
+  fs.writeFileSync(path.join(home, "state", "usage", `${name}.chatgpt.json`), JSON.stringify({ version: 1, provider: "chatgpt", refused: codexLoginMark(text) }));
 };
 const checked = () => {
   const events = quiet();
@@ -254,14 +254,14 @@ test("the checklist fails a login OpenAI refused until a new sign-in or a renewa
   signIn(home, auth("user-dijkstra", "dijkstra2"));
   assert.doesNotMatch(checked(), /refused/);
   // Another profile: the mark is of its vault's login, and the switch to it warns.
-  refuse(home, "hopper", fs.readFileSync(path.join(home, "state", "vault", "hopper", "auth.json"), "utf8"));
+  refuse(home, "hopper", fs.readFileSync(path.join(home, "state", "vault", "hopper.chatgpt", "auth.json"), "utf8"));
   assert.match(checked(), /hopper on [^"]*: OpenAI refused the login/);
   const events = quiet();
   await switchProfile({ name: "hopper", peer: noPeer, codex });
   assert.equal(slotToken(home), "rt-hopper1", "it still switches");
   assert.match(JSON.stringify(events), /hopper's login was refused by OpenAI/);
   // A new sign-in brings another refresh token to the vault.
-  fs.writeFileSync(path.join(home, "state", "vault", "hopper", "auth.json"), auth("user-hopper", "hopper2"));
+  fs.writeFileSync(path.join(home, "state", "vault", "hopper.chatgpt", "auth.json"), auth("user-hopper", "hopper2"));
   signIn(home, auth("user-hopper", "hopper2"));
   assert.doesNotMatch(checked(), /refused/);
 });
@@ -462,14 +462,14 @@ test("login --all takes the ChatGPT profiles with no copy saved or a refused log
   const home = machine(t);
   await twoSaved(home);
   saveProfile({ name: "knuth", configDir: path.join(home, ".codex"), color: "#2E7D6B", provider: "chatgpt" });
-  const refusedText = fs.readFileSync(path.join(home, "state", "vault", "dijkstra", "auth.json"), "utf8");
+  const refusedText = fs.readFileSync(path.join(home, "state", "vault", "dijkstra.chatgpt", "auth.json"), "utf8");
   fs.mkdirSync(path.join(home, "state", "usage"), { recursive: true });
-  fs.writeFileSync(path.join(home, "state", "usage", "dijkstra.json"), JSON.stringify({ version: 1, provider: "chatgpt", refused: codexLoginMark(refusedText) }));
+  fs.writeFileSync(path.join(home, "state", "usage", "dijkstra.chatgpt.json"), JSON.stringify({ version: 1, provider: "chatgpt", refused: codexLoginMark(refusedText) }));
   const events = quiet({ dryRun: true });
   let calls = 0;
   await loginProfile({ all: true, codex: { run: () => { calls++; throw new Error("no browser in a dry run"); } } });
   const signed = events.filter((e) => e.kind === "result" && e.status === "would update").map((e) => path.basename((e as { target: string }).target));
-  assert.deepEqual(signed.sort(), ["dijkstra", "knuth", "work"]); // work: the Claude profile with no login, Claude's due one
+  assert.deepEqual(signed.sort(), ["dijkstra.chatgpt", "knuth.chatgpt", "work"]); // work: the Claude profile with no login, Claude's due one
   assert.equal(calls, 0);
 });
 
@@ -479,14 +479,14 @@ test("the Logins section shows each ChatGPT login on the other side too, refused
   const peer = path.join(home, "peer");
   const peerName = process.platform === "win32" ? "WSL" : "Windows";
   saveMachine({ peer: { name: peerName, home: peer, nativeHome: peer } });
-  const peerVault = path.join(peer, ".config", "dotagents", "vault", "hopper");
+  const peerVault = path.join(peer, ".config", "dotagents", "vault", "hopper.chatgpt");
   fs.mkdirSync(peerVault, { recursive: true });
   const login = auth("user-hopper", "hopper-win", { refreshed: "2026-11-10T10:00:00Z" });
   fs.writeFileSync(path.join(peerVault, "auth.json"), login);
   assert.match(checked(), new RegExp(`hopper on ${peerName}: login good, renewed Nov 10`));
   assert.doesNotMatch(checked(), new RegExp(`dijkstra on ${peerName}`), "a profile with no login saved there isn't listed");
   fs.mkdirSync(path.join(peer, ".config", "dotagents", "usage"), { recursive: true });
-  fs.writeFileSync(path.join(peer, ".config", "dotagents", "usage", "hopper.json"), JSON.stringify({ version: 1, provider: "chatgpt", refused: codexLoginMark(login) }));
+  fs.writeFileSync(path.join(peer, ".config", "dotagents", "usage", "hopper.chatgpt.json"), JSON.stringify({ version: 1, provider: "chatgpt", refused: codexLoginMark(login) }));
   assert.match(checked(), new RegExp(`hopper on ${peerName}: OpenAI refused the login`));
 });
 
@@ -526,4 +526,60 @@ test("a step failing after the slot was written says so on the error", async (t)
     return true;
   });
   assert.equal(slotToken(home), "rt-hopper1");
+});
+
+test("a Claude and a ChatGPT profile may share a name, kept apart on disk; a command that names both asks for the provider", async (t) => {
+  const home = machine(t);
+  const { codex } = await twoSaved(home);
+  setUpProfile(REPO, { name: "hopper", desktop: null });
+  setUpProfile(REPO, { name: "hopper", provider: "chatgpt", desktop: null });
+  const hoppers = loadProfiles().filter((p) => p.name === "hopper");
+  assert.deepEqual(hoppers.map((p) => p.provider ?? "claude").sort(), ["chatgpt", "claude"]);
+  assert.equal(hoppers.find((p) => !p.provider)?.color, "#7B61A8", "the new one takes the color of its namesake");
+
+  assert.throws(() => findProfile("hopper"), /hopper is both a claude and a chatgpt profile; say which with --provider claude or --provider chatgpt/);
+  await assert.rejects(switchProfile({ name: "hopper", peer: noPeer, codex }), /--provider/);
+  await assert.rejects(loginProfile({ name: "hopper" }), /--provider/);
+  assert.throws(() => dropProfile("hopper", { desktop: null }), /--provider/);
+
+  await switchProfile({ name: "hopper", provider: "chatgpt", peer: noPeer, codex });
+  assert.equal(slotToken(home), "rt-hopper1");
+  assert.equal(fs.existsSync(path.join(home, "state", "vault", "hopper")), false, "the Claude hopper has no login, and none in its folder");
+  assert.equal(providerById("claude").saved(findProfile("hopper", "claude")!), null);
+
+  dropProfile("hopper", { provider: "claude", desktop: null });
+  assert.equal(findProfile("hopper")?.provider, "chatgpt");
+});
+
+test("install moves a ChatGPT profile's files from its bare name to <name>.chatgpt, once, and never a Claude profile's", (t) => {
+  const home = machine(t);
+  const state = path.join(home, "state");
+  const put = (file: string, text: string) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, text));
+  put(path.join(state, "vault", "hopper", "auth.json"), auth("user-hopper", "hopper1"));
+  put(path.join(state, "usage", "hopper.json"), JSON.stringify({ version: 1, provider: "chatgpt" }));
+  put(path.join(state, "usage", "hopper.history.jsonl"), "{}\n");
+  // dijkstra is a Claude profile too, added before install ran: its usage files stay its own
+  saveProfile({ name: "dijkstra", configDir: path.join(home, ".claude"), color: "#B8862B" });
+  put(path.join(state, "vault", "dijkstra", "auth.json"), auth("user-dijkstra", "dijkstra1"));
+  put(path.join(state, "vault", "dijkstra", "credentials.json"), "{}");
+  put(path.join(state, "usage", "dijkstra.json"), JSON.stringify({ version: 1 }));
+  const moved = (events: ReturnType<typeof quiet>) => events.filter((e) => e.kind === "result" && (e as { target: string }).target.startsWith(state)).map((e) => path.relative(state, (e as { target: string }).target)).sort();
+  const install = () => providerById("chatgpt").install!(REPO);
+
+  let events = quiet({ dryRun: true });
+  install();
+  assert.deepEqual(moved(events), [path.join("usage", "hopper.chatgpt.history.jsonl"), path.join("usage", "hopper.chatgpt.json"), path.join("vault", "dijkstra.chatgpt", "auth.json"), path.join("vault", "hopper.chatgpt", "auth.json")]);
+  assert.ok(fs.existsSync(path.join(state, "vault", "hopper", "auth.json")), "a dry run moves nothing");
+
+  quiet();
+  install();
+  assert.equal(vaultToken(home, "hopper"), "rt-hopper1");
+  assert.equal(vaultToken(home, "dijkstra"), "rt-dijkstra1");
+  assert.equal(fs.existsSync(path.join(state, "vault", "hopper")), false, "the emptied folder goes");
+  assert.deepEqual(fs.readdirSync(path.join(state, "vault", "dijkstra")), ["credentials.json"], "the Claude dijkstra's login stays");
+  assert.deepEqual(fs.readdirSync(path.join(state, "usage")).sort(), ["dijkstra.json", "hopper.chatgpt.history.jsonl", "hopper.chatgpt.json"]);
+
+  events = quiet();
+  install();
+  assert.deepEqual(moved(events), [], "a second run changes nothing");
 });

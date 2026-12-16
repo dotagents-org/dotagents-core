@@ -13,7 +13,7 @@ import { defaultConfigDir } from "../claude-code.ts";
 import { isWindows, lstat, removeGenerated, samePath } from "../common.ts";
 import { type Shortcuts, applyDesktop, powershellShortcuts, removeDesktop, removeTray, verifyDesktop } from "../machine/desktop.ts";
 import { installGlobal } from "../machine/global.ts";
-import { PALETTE, type Profile, loadProfiles, migrateLegacyProfiles, profilesFile, providerOf, removeProfile, saveProfile } from "../machine/machine-state.ts";
+import { PALETTE, type Profile, type ProviderId, findProfile, loadProfiles, migrateLegacyProfiles, profileKey, profilesFile, providerOf, removeProfile, saveProfile } from "../machine/machine-state.ts";
 import { checkItem, checkWarn, displayPath, report, section } from "../output/output.ts";
 import { state } from "../state.ts";
 import { providerById, providerFor, providers } from "./providers.ts";
@@ -57,28 +57,30 @@ export function setUpProfile(
   if (color !== undefined && !HEX.test(color)) throw new Error(`'${color}' is not a color: use #RRGGBB`);
   const kind = providerById(provider);
   const all = loadProfiles();
-  const prior = all.find((a) => a.name === name);
-  if (prior && providerOf(prior) !== provider) throw new Error(`${name} is already a ${providerOf(prior)} profile`);
+  // A profile of another provider may have this name: the same person's account at the other company
   const own = all.filter((a) => providerOf(a) === provider);
-  const profile = kind.profileRecord({ name, isDefault, prior, all: own, color: color ?? prior?.color ?? PALETTE[all.filter((a) => a.name !== name).length % PALETTE.length] });
+  const prior = own.find((a) => a.name === name);
+  const twin = all.find((a) => a.name === name && providerOf(a) !== provider);
+  const profile = kind.profileRecord({ name, isDefault, prior, all: own, color: color ?? prior?.color ?? twin?.color ?? PALETTE[all.filter((a) => a.name !== name).length % PALETTE.length] });
   kind.configure?.(repo);
   applyProfile(repo, profile, desktop);
   record(profile, prior);
 }
 
 // Forgets a profile: its record and, on Windows, its Desktop app. Its saved login stays in the
-// vault, and the Desktop app's data folder stays too.
-export function dropProfile(name: string, { desktop = desktopDefault() }: DesktopOption = {}) {
-  if (!loadProfiles().some((a) => a.name === name)) throw new Error(`There is no profile named ${name}`);
+// vault, and the Desktop app's data folder stays too. provider: needed when two providers' profiles
+// share the name.
+export function dropProfile(name: string, { desktop = desktopDefault(), provider }: DesktopOption & { provider?: ProviderId } = {}) {
+  const profile = findProfile(name, provider);
+  if (!profile) throw new Error(`There is no profile named ${name}`);
   if (lstat(launcherFile(name))) {
     section("Launcher");
     removeGenerated(launcherFile(name));
   }
-  const profile = loadProfiles().find((a) => a.name === name)!;
   if (desktop) removeDesktop(name, { launcherDir: launcherDir(), shortcuts: desktop.shortcuts, app: providerFor(profile).desktop });
   section("Profiles");
   report(state.dryRun ? "would update" : "updated", profilesFile(), `removed ${name}; its saved login was kept`);
-  removeProfile(name);
+  removeProfile(name, providerOf(profile));
 }
 
 // Every config folder dotagents configures: the slot.

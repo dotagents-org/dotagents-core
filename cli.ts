@@ -114,7 +114,7 @@ ${title("Options")}
   ${bold("--wrap")}       (init) move a repository into <name>-workspace/ first
   ${bold("--default")}    (profile add) the profile the normal Desktop app opens, one per provider
   ${bold("--color")}      (profile add) the profile's color, #RRGGBB
-  ${bold("--provider")}   (profile add) claude (the default) or chatgpt
+  ${bold("--provider")}   (profile add) claude (the default) or chatgpt; (switch, login, profile remove) which one, when a Claude and a ChatGPT profile share the name
   ${bold("--short")}      (usage) one line, for a prompt or a status line
   ${bold("--json")}       (usage, sessions) the data, for scripts
   ${bold("--all")}        (sessions) every project's sessions; (login) every Claude or ChatGPT login due for renewal

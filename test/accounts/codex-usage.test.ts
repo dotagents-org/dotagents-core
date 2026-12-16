@@ -50,7 +50,7 @@ async function machine(t: TestContext) {
   await switchProfile({ save: "dijkstra", peer: noPeer, codex });
   fs.writeFileSync(slot, auth("user-hopper", "hopper1"));
   await switchProfile({ save: "hopper", peer: noPeer, codex });
-  return { home, events, log: path.join(home, "fake.log"), slot, vault: (name: string) => path.join(home, "state", "vault", name, "auth.json") };
+  return { home, events, log: path.join(home, "fake.log"), slot, vault: (name: string) => path.join(home, "state", "vault", `${name}.chatgpt`, "auth.json") };
 }
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -69,7 +69,7 @@ const fake =
 
 const entries = (log: string): Record<string, any>[] => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
 const profile = (name: string) => loadProfiles().find((p) => p.name === name)!;
-const record = (home: string, name: string) => JSON.parse(fs.readFileSync(path.join(home, "state", "usage", `${name}.json`), "utf8"));
+const record = (home: string, name: string) => JSON.parse(fs.readFileSync(path.join(home, "state", "usage", `${name}.chatgpt.json`), "utf8"));
 const read = (name: string, now = NOW) => codexUsage(new Date(now)).find((p) => p.name === name)!;
 
 test("a good answer from a profile outside the slot: asked in a temporary folder, windows by length", async (t) => {
@@ -191,7 +191,7 @@ test("no token reaches the output, the record or the logs", async (t) => {
   const m = await machine(t);
   const secrets = ["hopper", "dijkstra"].flatMap((n) => [token(n)]);
   await refreshUsage({ spawnIt: fake(m.log, "leak"), now: () => NOW, fetcher: async () => ({ status: 500, headers: { get: () => null }, text: "" }) });
-  const everything = [JSON.stringify(m.events), ...["hopper", "dijkstra"].map((n) => fs.readFileSync(path.join(m.home, "state", "usage", `${n}.json`), "utf8")), JSON.stringify(codexUsage(new Date(NOW)))];
+  const everything = [JSON.stringify(m.events), ...["hopper", "dijkstra"].map((n) => fs.readFileSync(path.join(m.home, "state", "usage", `${n}.chatgpt.json`), "utf8")), JSON.stringify(codexUsage(new Date(NOW)))];
   for (const text of everything) for (const secret of secrets) assert.ok(!text.includes(secret), "a token leaked");
   assert.match(everything[1], /\[redacted\]/);
   const logs = path.join(m.home, "state", "logs");
@@ -319,7 +319,7 @@ test("concurrent usage queries recheck the interval under the lock", async (t) =
 
 test("a login lock timeout is a failed refresh without changing the holder's record or rejecting the refresh tick", async (t) => {
   const m = await machine(t);
-  const recordFile = path.join(m.home, "state", "usage", "dijkstra.json");
+  const recordFile = path.join(m.home, "state", "usage", "dijkstra.chatgpt.json");
   fs.mkdirSync(path.dirname(recordFile), { recursive: true });
   const kept = JSON.stringify({ version: 1, user: "user-dijkstra", fetchedAtMs: NOW, askedAtMs: NOW });
   fs.writeFileSync(recordFile, kept);
@@ -425,7 +425,7 @@ test("Windows usage termination stops the shell and its child tree with a valida
 test("a slot changed externally during usage cannot assign another account's numbers or refusal to the old profile", async (t) => {
   const m = await machine(t);
   const previous = { version: 1, provider: "chatgpt", user: "user-hopper", fetchedAtMs: NOW - ASK_EVERY_MS, askedAtMs: NOW - ASK_EVERY_MS, windows: [{ kind: "session", pct: 9, resetsAt: NOW + 3_600_000 }] };
-  const file = path.join(m.home, "state", "usage", "hopper.json");
+  const file = path.join(m.home, "state", "usage", "hopper.chatgpt.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   for (const mode of ["good", "refused"]) {
     fs.writeFileSync(file, JSON.stringify(previous));
@@ -470,7 +470,7 @@ test("the other side's newer reading of the same ChatGPT account wins, matched b
   saveMachine({ peer: { name: peerName, home: peer, nativeHome: peer } });
   const usage = (dir: string, name: string, user: string, at: number, pct: number) => {
     fs.mkdirSync(path.join(dir, "usage"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "usage", `${name}.json`), JSON.stringify({ version: 1, provider: "chatgpt", user, fetchedAtMs: at, windows: [{ kind: "session", pct, resetsAt: new Date(NOW + 3_600_000).toISOString() }] }));
+    fs.writeFileSync(path.join(dir, "usage", `${name}.chatgpt.json`), JSON.stringify({ version: 1, provider: "chatgpt", user, fetchedAtMs: at, windows: [{ kind: "session", pct, resetsAt: new Date(NOW + 3_600_000).toISOString() }] }));
   };
   const peerState = path.join(peer, ".config", "dotagents");
   // There, hopper's account is a profile named otherwise, in a CODEX_HOME of its own

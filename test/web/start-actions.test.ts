@@ -30,6 +30,8 @@ test("start actions reject missing profiles and sides and preserve provider desk
   fs.writeFileSync(path.join(state, "profiles.json"), JSON.stringify({ version: 2, profiles: [
     { name: "claude", configDir: path.join(root, "claude-profile"), color: "#D77655", default: true },
     { name: "chatgpt", provider: "chatgpt", configDir: path.join(root, "codex-profile"), color: "#376B80" },
+    { name: "turing", configDir: path.join(root, "claude-profile"), color: "#D77655" },
+    { name: "turing", provider: "chatgpt", configDir: path.join(root, "codex-profile"), color: "#D77655" },
   ] }));
   fs.writeFileSync(path.join(state, "machine.json"), JSON.stringify({ version: 1, peer: { name: "Windows", home: path.join(root, "peer"), nativeHome: "C:\\Users\\test" } }));
   const bin = path.join(root, "bin");
@@ -56,6 +58,11 @@ test("start actions reject missing profiles and sides and preserve provider desk
     return { status: res.status, body: await res.json() as { ok: boolean; detail: string; next?: string } };
   };
   assert.deepEqual(await ask("switch", { profile: "missing" }), { status: 404, body: { apiVersion: 3, ok: false, detail: "no such profile" } });
+  // A name a Claude and a ChatGPT profile share needs the provider, as on the command line
+  const twin = { status: 409, body: { apiVersion: 3, ok: false, detail: "turing is both a claude and a chatgpt profile; say which with --provider claude or --provider chatgpt" } };
+  assert.deepEqual(await ask("switch", { profile: "turing" }), twin);
+  assert.deepEqual(await ask("desktop", { profile: "turing" }), twin);
+  assert.equal((await ask("switch", { profile: "turing", provider: "gemini" })).status, 404);
   assert.deepEqual(await ask("switch", { profile: "claude", side: "nowhere" }), { status: 404, body: { apiVersion: 3, ok: false, detail: "no such side" } });
   assert.equal((await ask("switch", { profile: "claude" })).status, 409);
   const vault = path.join(state, "vault", "claude");

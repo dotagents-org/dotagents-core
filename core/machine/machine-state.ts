@@ -110,12 +110,37 @@ export function migrateLegacyProfiles() {
   return true;
 }
 
-// Adds the profile or replaces the one with the same name. Only one profile of each provider is
-// the default.
+// A profile is its provider and its name: a Claude and a ChatGPT profile may share a name (one
+// person's account at each company), two of one provider may not.
+const same = (a: Profile, name: string, provider: ProviderId) => a.name === name && providerOf(a) === provider;
+
+// The profile of that name, of that provider when given. A name two providers' profiles share needs
+// the provider: an error that says so, rather than either one.
+export function findProfile(name: string, provider?: ProviderId): Profile | undefined {
+  const found = loadProfiles().filter((a) => a.name === name && (!provider || providerOf(a) === provider));
+  if (found.length > 1) {
+    const ids = found.map(providerOf).sort((a, b) => Number(a !== "claude") - Number(b !== "claude"));
+    throw new Error(`${name} is both a ${ids.join(" and a ")} profile; say which with --provider ${ids.join(" or --provider ")}`);
+  }
+  return found[0];
+}
+
+// What a profile's files are kept under, in the vault and the usage folder: its name for Claude, as
+// always, and <name>.<provider> for the others, so two providers' profiles of one name never share
+// a file (a name holds no dot).
+export const profileKey = (name: string, provider: ProviderId) => (provider === "claude" ? name : `${name}.${provider}`);
+export const keyOf = (p: Profile) => profileKey(p.name, providerOf(p));
+
+// How a command names the profile in a hint: with --provider when another provider's profile has
+// the name too, so the command it suggests finds this one.
+export const profileArg = (name: string, provider: ProviderId) => (loadProfiles().some((a) => a.name === name && providerOf(a) !== provider) ? `${name} --provider ${provider}` : name);
+
+// Adds the profile or replaces the one with the same name and provider. Only one profile of each
+// provider is the default.
 export function saveProfile(profile: Profile) {
   const all = loadProfiles();
   if (profile.default) for (const a of all) if (providerOf(a) === providerOf(profile)) delete a.default;
-  const i = all.findIndex((a) => a.name === profile.name);
+  const i = all.findIndex((a) => same(a, profile.name, providerOf(profile)));
   const entry = { ...profile };
   if (!entry.default) delete entry.default;
   if (entry.provider === "claude") delete entry.provider;
@@ -124,9 +149,9 @@ export function saveProfile(profile: Profile) {
   writeProfiles(all);
 }
 
-export function removeProfile(name: string) {
+export function removeProfile(name: string, provider: ProviderId) {
   const all = loadProfiles();
-  const kept = all.filter((a) => a.name !== name);
+  const kept = all.filter((a) => !same(a, name, provider));
   writeProfiles(kept);
   return kept.length < all.length;
 }

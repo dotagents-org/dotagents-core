@@ -9,7 +9,7 @@ dotagents handles Claude and ChatGPT logins. Credentials go only to their provid
 | The login Claude Code uses on this side | `~/.claude/.credentials.json` (on macOS, the keychain) | Claude Code; `dotagents switch` puts a profile's login there |
 | Each profile's login, for the switch | `<state>/vault/<profile>/credentials.json` and `account.json` (`<state>` is `~/.config/dotagents`) | `dotagents switch --save`, and `switch` when Claude Code renewed a token |
 | The login Codex uses on this side | `~/.codex/auth.json` (or `$CODEX_HOME`) | Codex; `dotagents switch` puts a ChatGPT profile's login there |
-| Each ChatGPT profile's login | `<state>/vault/<profile>/auth.json` | `dotagents switch --save`, and `switch` when Codex renewed the token |
+| Each ChatGPT profile's login | `<state>/vault/<profile>.chatgpt/auth.json` | `dotagents switch --save`, and `switch` when Codex renewed the token |
 | The local API's address and token | `<state>/start.json` | `dotagents start`, taken away when it stops |
 | The agents' host socket | `<state>/host.json` | `dotagents host`, taken away when it stops |
 

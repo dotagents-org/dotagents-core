@@ -163,7 +163,7 @@ test("the peer checks the login selected before the local switch released its lo
   mock.mock.restore();
   assert.equal(slotAccount(home).oauthAccount.accountUuid, "uuid-personal");
   assert.equal(vault(home, "personal", "account.json").accountUuid, "uuid-replacement");
-  assert.deepEqual(calls, [["personal", "uuid-personal"]]);
+  assert.deepEqual(calls, [["personal", "uuid-personal", "claude"]]);
 });
 
 test("saving a different account retires unlabelled usage history even before the next reading", async (t) => {

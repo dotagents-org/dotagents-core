@@ -191,8 +191,8 @@ export const activeProfiles = (): Profile[] => loadProfiles().filter((p) => PROV
 // The profiles as the listings show them, like usage: by provider, in the providers' order, and
 // within each the one in this side's slot first, the rest in the order of profiles.json.
 export function listedProfiles(): Profile[] {
-  const inSlot = PROVIDERS.map((p) => p.slotProfile()?.name);
-  const rank = (p: Profile) => PROVIDERS.indexOf(providerFor(p)) * 2 + (inSlot.includes(p.name) ? 0 : 1);
+  const inSlot = new Map(PROVIDERS.map((p) => [p, p.slotProfile()?.name]));
+  const rank = (p: Profile) => PROVIDERS.indexOf(providerFor(p)) * 2 + (inSlot.get(providerFor(p)) === p.name ? 0 : 1);
   return activeProfiles().map((p, i) => ({ p, i })).sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i).map(({ p }) => p);
 }
 

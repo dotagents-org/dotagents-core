@@ -1,7 +1,7 @@
 // Codex, the ChatGPT accounts (ADR 0007), switched in place like Claude's (ADR 0004). Each side has
 // one slot, <CODEX_HOME>/auth.json (~/.codex by default), which the Codex command line, its VS Code
 // extension and its desktop app all read. Every account's login waits in the vault, <state>/vault/
-// <profile>/auth.json, one per account and side. The file is copied byte for byte and read only to
+// <profile>.chatgpt/auth.json, one per account and side. The file is copied byte for byte and read only to
 // tell whose login it is: never printed, never renewed here (the refresh token is single-use). The
 // steps here are the ones the common coordination (core/accounts/switch.ts, login.ts) calls.
 
@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { type Profile, loadMachine, peerStateDir, sideName, stateDir } from "../../machine/machine-state.ts";
+import { type Profile, claudeProfiles, loadMachine, peerStateDir, profileArg, sideName, stateDir } from "../../machine/machine-state.ts";
 import { checkItem, checkWarn, displayPath, report, section } from "../../output/output.ts";
 import { LABELS } from "../provider-labels.ts";
 import type { Login, Provider, SwitchOptions } from "../providers.ts";
@@ -22,7 +22,7 @@ import { readRecord } from "../usage-record.ts";
 import { askCodex, peerCodexFolders, readCodexSlots, readCodexUsage } from "./codex-usage.ts";
 import { ASK_EVERY_MS } from "../usage-record.ts";
 import { codexHome, installCodex, verifyCodexConfig } from "./codex-config.ts";
-import { codexAccount, codexLoginMark, codexProfiles, codexSlotProfile, ownerOf, readLogin, slotFile, slotLogin, vaultFile, vaultLogin } from "./codex-store.ts";
+import { codexAccount, codexKey, codexLoginMark, codexProfiles, codexSlotProfile, ownerOf, readLogin, slotFile, slotLogin, vaultFile, vaultLogin } from "./codex-store.ts";
 
 // The digest identifies the exact slot copy reconciled with its vault. Only the fingerprint,
 // never any credential text, goes to the helper process that waits for Codex's own lock.
@@ -181,7 +181,7 @@ const codex: Provider = {
 
   switchOptions: (options) => ({ ...options, codex: { ...options.codex, expectedDigest: fileDigest(slotFile()) } }),
   noSlotLogin: () => `There is no Codex login in ${slotFile()} to save; sign in with: codex login`,
-  noSavedLogin: (name) => `There is no login saved for ${name}: sign it in with dotagents login ${name}`,
+  noSavedLogin: (name) => `There is no login saved for ${name}: sign it in with dotagents login ${profileArg(name, "chatgpt")}`,
   checkSave(slot, save) {
     const other = ownerOf(slot.id);
     if (other && other.name !== save) throw new Error(`That login is ${other.name}'s; sign in with ${save}'s account first`);
@@ -209,8 +209,8 @@ const codex: Provider = {
   // OpenAI tells no end date for a login: --all takes the ones with no copy, or refused
   dueLogins: () => codexProfiles().filter((p) => !vaultLogin(p.name) || refusedCodex(p.name)),
   switched: "Codex sessions already open stay on the old account until you restart them.",
-  signInHint: (name) => `sign it in with: dotagents login ${name}`,
-  addHint: (name) => `Sign it in with: dotagents login ${name}`,
+  signInHint: (name) => `sign it in with: dotagents login ${profileArg(name, "chatgpt")}`,
+  addHint: (name) => `Sign it in with: dotagents login ${profileArg(name, "chatgpt")}`,
 
   usage: {
     profiles: codexProfiles,
@@ -230,7 +230,7 @@ const codex: Provider = {
       const { name } = p;
       section(name);
       if (state.dryRun) {
-        report("would update", vaultDir(name), `sign ${name} in with codex login, in a folder of its own`);
+        report("would update", vaultDir(codexKey(name)), `sign ${name} in with codex login, in a folder of its own`);
         continue;
       }
       const home = fs.mkdtempSync(path.join(os.tmpdir(), "dotagents-codex-login-"));
@@ -261,7 +261,10 @@ const codex: Provider = {
   },
   verifyProfiles: verifyCodexLogins,
   verifyLogins,
-  install: installCodex,
+  install(repo) {
+    moveToKeys();
+    installCodex(repo);
+  },
   verifyConfig: verifyCodexConfig,
 };
 
@@ -279,10 +282,10 @@ function refusedCodex(name: string) {
   const login = slot && saved && slot.id === saved.id ? slot : saved;
   const mark = login && codexLoginMark(login.text);
   if (!mark) return false;
-  return readRecord(name).refused === mark;
+  return readRecord(codexKey(name)).refused === mark;
 }
 
-const renewHint = (name: string) => `renew it, on ${sideName()}: dotagents login ${name}`;
+const renewHint = (name: string) => `renew it, on ${sideName()}: dotagents login ${profileArg(name, "chatgpt")}`;
 
 // The Logins section, as Claude's: each ChatGPT profile's saved login, on this side and on the
 // other one. OpenAI tells no end date for a login, so a good one says when it was last renewed.
@@ -292,8 +295,8 @@ function checkLogins(side: string, vault: (name: string) => Login | null, slot: 
     if (!saved) continue;
     const login = slot && slot.id === saved.id ? slot : saved;
     const mark = codexLoginMark(login.text);
-    if (mark && readRecord(p.name, stateHome).refused === mark) {
-      checkItem(false, `${p.name} on ${side}: OpenAI refused the login`, `renew it, on ${side}: dotagents login ${p.name}`);
+    if (mark && readRecord(codexKey(p.name), stateHome).refused === mark) {
+      checkItem(false, `${p.name} on ${side}: OpenAI refused the login`, `renew it, on ${side}: dotagents login ${profileArg(p.name, "chatgpt")}`);
       continue;
     }
     const date = !login.refreshed ? "" : `, renewed ${new Date(login.refreshed).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`;
@@ -308,7 +311,31 @@ function verifyLogins() {
   const folders = peerCodexFolders(peer);
   if ("error" in folders) return checkWarn(`can't read Codex on ${peer.name}`, folders.error);
   const home = peerStateDir(peer);
-  checkLogins(peer.name, (name) => readLogin(path.join(home, "vault", name, "auth.json")), readLogin(path.join(folders.visible, "auth.json")), home);
+  checkLogins(peer.name, (name) => readLogin(path.join(home, "vault", codexKey(name), "auth.json")), readLogin(path.join(folders.visible, "auth.json")), home);
+}
+
+// The ChatGPT profiles' files from before a Claude and a ChatGPT profile could share a name, when
+// they were kept under the bare name: moved to <name>.chatgpt (codexKey), once. The usage files move
+// only while no Claude profile has the name, since they could be its own; the vault's auth.json is
+// only ever Codex's.
+function moveToKeys() {
+  const claudeNames = new Set(claudeProfiles().map((p) => p.name));
+  for (const p of codexProfiles()) {
+    const moves: [string, string][] = [[path.join(vaultDir(p.name), "auth.json"), vaultFile(p.name)]];
+    if (!claudeNames.has(p.name)) {
+      for (const end of [".json", ".history.jsonl", ".account-changed"]) moves.push([path.join(stateDir(), "usage", `${p.name}${end}`), path.join(stateDir(), "usage", `${codexKey(p.name)}${end}`)]);
+    }
+    for (const [from, to] of moves) {
+      if (!fs.existsSync(from) || fs.existsSync(to)) continue;
+      section("ChatGPT profiles");
+      report(state.dryRun ? "would update" : "updated", to, `moved from ${displayPath(from)}`);
+      if (state.dryRun) continue;
+      fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+      fs.renameSync(from, to);
+    }
+    // The bare name's vault folder, when nothing is left in it
+    if (!state.dryRun && fs.existsSync(vaultDir(p.name)) && !fs.readdirSync(vaultDir(p.name)).length) fs.rmdirSync(vaultDir(p.name));
+  }
 }
 
 // Which profile and ChatGPT user the last switch or login put in this side's slot: no token.

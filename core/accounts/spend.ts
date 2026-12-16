@@ -286,19 +286,21 @@ export type ProfileSpend = { name: string; ratios: Ratio[]; session: WindowSpend
 // The report of usage --spend, for profiles and the account each one is (null: no saved login).
 // folder: how a session's folder is shown.
 // codex: Codex's folders, both sides' by default unless dirs names the Claude ones (a test).
-export function spendReport(profiles: { name: string; accountUuid: string | null; tokensOnly?: boolean }[], { now = Date.now(), dirs, codex, folder = (cwd: string) => cwd, warn }: { now?: number; dirs?: ConfigDir[]; codex?: string[]; folder?: (cwd: string) => string; warn?: (message: string) => void } = {}) {
+// key: what the profile's history is kept under (profileKey), its name unless given.
+export function spendReport(profiles: { name: string; key?: string; accountUuid: string | null; tokensOnly?: boolean }[], { now = Date.now(), dirs, codex, folder = (cwd: string) => cwd, warn }: { now?: number; dirs?: ConfigDir[]; codex?: string[]; folder?: (cwd: string) => string; warn?: (message: string) => void } = {}) {
   // Only the readings of the account the profile holds now: after a switch --save to another account, the
   // old account's rises are not the new one's
   const histories = new Map(profiles.map((p) => {
-    const points = readHistory(p.name);
-    const legacy = p.accountUuid && !hasAccountChange(p.name) && !points.some((pt) => pt.account && pt.account !== p.accountUuid);
-    return [p.name, points.filter((pt) => pt.account === p.accountUuid || (legacy && !pt.account))];
+    const key = p.key ?? p.name;
+    const points = readHistory(key);
+    const legacy = p.accountUuid && !hasAccountChange(key) && !points.some((pt) => pt.account && pt.account !== p.accountUuid);
+    return [key, points.filter((pt) => pt.account === p.accountUuid || (legacy && !pt.account))];
   }));
   const earliest = Math.min(now - SPAN.week, ...[...histories.values()].flat().map((pt) => Date.parse(pt.at)));
   const homes = codex ?? (dirs ? [] : codexDirs(() => "", warn).map((d) => d.home));
   const spend = [...readSpend(earliest, dirs), ...readCodexSpend(earliest, homes)].sort((a, b) => a.at - b.at);
   const report: ProfileSpend[] = profiles.map((p) => {
-    const points = histories.get(p.name) ?? [];
+    const points = histories.get(p.key ?? p.name) ?? [];
     const mine = spend.filter((s) => s.account !== null && s.account === p.accountUuid);
     const last = points.at(-1);
     const windowOf = (kind: "session" | "week"): WindowSpend | null => {

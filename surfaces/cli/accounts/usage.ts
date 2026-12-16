@@ -10,7 +10,7 @@ import { badge, colorLevel } from "../../../core/output/theme.ts";
 import { type Ratio, type WindowSpend, spendReport } from "../../../core/accounts/spend.ts";
 import { activeProfiles, providerFor } from "../../../core/accounts/providers.ts";
 import { displayPath } from "../../../core/output/output.ts";
-import { providerOf } from "../../../core/machine/machine-state.ts";
+import { keyOf, providerOf } from "../../../core/machine/machine-state.ts";
 import { plural, type Command } from "../shared.ts";
 
 const usd = (n: number) => `US$ ${n < 1 ? n.toFixed(3) : n.toFixed(2)}`;
@@ -20,7 +20,7 @@ const hhmm = (iso: string) => new Date(iso).toLocaleString("en-GB", { weekday: "
 // usage --spend: what 1% of each window cost, and where the current window's spend went
 function spendView(json: boolean) {
   // Claude's and ChatGPT's: the account each profile's saved login is (a Claude account, a ChatGPT user)
-  const profiles = activeProfiles().map((p) => ({ name: p.name, accountUuid: providerFor(p).account(p)?.id ?? null, tokensOnly: providerFor(p).id === "chatgpt" }));
+  const profiles = activeProfiles().map((p) => ({ name: p.name, key: keyOf(p), accountUuid: providerFor(p).account(p)?.id ?? null, tokensOnly: providerFor(p).id === "chatgpt" }));
   const { profiles: report, unattributedUsd } = spendReport(profiles, { folder: (cwd) => displayPath(cwd), warn: console.error });
   // version 2: ChatGPT's profiles, a window's totalTokens, models and workspaces as [name, dollars, tokens]
   if (json) return console.log(JSON.stringify({ version: 2, profiles: report, unattributedUsd }, null, 2));

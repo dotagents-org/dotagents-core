@@ -38,7 +38,7 @@ const claudeLogin = (home: string, name: string, uuid: string, email?: string) =
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const codexLogin = (home: string, name: string, user: string, email: string) => {
   const idToken = `${b64({ alg: "none" })}.${b64({ email, "https://api.openai.com/auth": { chatgpt_user_id: user } })}.sig`;
-  vault(home, name, "auth.json", JSON.stringify({ tokens: { id_token: idToken, refresh_token: "rt" } }));
+  vault(home, `${name}.chatgpt`, "auth.json", JSON.stringify({ tokens: { id_token: idToken, refresh_token: "rt" } }));
 };
 
 function profiles(home: string) {

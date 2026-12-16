@@ -24,9 +24,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { type Peer, type Profile, peerPath, peerProfiles, peerStateDir, sideName, sidePeer } from "../../machine/machine-state.ts";
+import { type Peer, type Profile, peerPath, peerProfiles, peerStateDir, profileArg, sideName, sidePeer } from "../../machine/machine-state.ts";
 import type { PeerView } from "../snapshot.ts";
-import { codexAccount, codexLoginMark, codexProfiles, codexSlotProfile, readLogin, slotFile, vaultFile, vaultLogin } from "./codex-store.ts";
+import { codexAccount, codexKey, codexLoginMark, codexProfiles, codexSlotProfile, readLogin, slotFile, vaultFile, vaultLogin } from "./codex-store.ts";
 import type { Asked } from "../providers.ts";
 import { maskUsageError, readRecord } from "../usage-record.ts";
 import { type ProfileUsage, STALE_MS, type UsageWindow, usageWindow } from "../usage.ts";
@@ -172,7 +172,7 @@ function describe(err: unknown, name: string): { error: string; refused: boolean
   const message = maskUsageError(e.message ?? String(err)).slice(0, 160);
   if (e instanceof RpcError) {
     if (e.code === -32601 || /unknown variant|method not found/i.test(e.message)) return { error: "this Codex doesn't offer account/rateLimits/read; update Codex", refused: false };
-    if (REFUSED.test(e.message)) return { error: `OpenAI refused the login (${message}); sign in again with: dotagents login ${name}`, refused: true };
+    if (REFUSED.test(e.message)) return { error: `OpenAI refused the login (${message}); sign in again with: dotagents login ${profileArg(name, "chatgpt")}`, refused: true };
   }
   return { error: `couldn't read the usage from codex app-server (${message})`, refused: false };
 }
@@ -237,14 +237,14 @@ export async function askCodex(
   }
   // The %'s history, for usage --spend, as Claude's (core/accounts/spend.ts)
   const history = usage.windows.map((w) => ({ kind: w.kind, pct: w.pct, resetsAt: w.resetsAt === null ? null : new Date(w.resetsAt) }));
-  return { ok: true, record: { provider: "chatgpt", fetchedAtMs: at, user: login.id, plan: usage.plan, windows: usage.windows }, afterWrite: () => recordHistory(p.name, history, new Date(at), undefined, login.id) };
+  return { ok: true, record: { provider: "chatgpt", fetchedAtMs: at, user: login.id, plan: usage.plan, windows: usage.windows }, afterWrite: () => recordHistory(codexKey(p.name), history, new Date(at), undefined, login.id) };
 }
 
 // The usage kept for a Codex profile, as the snapshot reads it: its windows as of now, when they
 // were read, the plan, and the last error. Null windows when it was never read, or was read for
 // another account than the one saved now.
 export function codexLiveUsage(name: string, user: string, now: Date, dir?: string) {
-  const r: Record<string, unknown> = readRecord(name, dir);
+  const r: Record<string, unknown> = readRecord(codexKey(name), dir);
   const error = typeof r.error === "string" ? r.error : null;
   const rows = Array.isArray(r.windows) ? r.windows : [];
   if (r.user !== user || typeof r.fetchedAtMs !== "number" || !rows.length) return { fetchedAt: null, windows: [] as UsageWindow[], plan: null, error };

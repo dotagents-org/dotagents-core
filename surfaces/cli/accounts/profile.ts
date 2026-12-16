@@ -2,8 +2,8 @@
 
 import { verifyGlobal } from "../../../core/machine/global.ts";
 import { configDirs, dropProfile, setUpProfile, verifyLogins, verifyProfiles } from "../../../core/accounts/profiles.ts";
-import { listedProfiles, providerFor, providers, verifyProviderConfigs } from "../../../core/accounts/providers.ts";
-import { loadProfiles } from "../../../core/machine/machine-state.ts";
+import { listedProfiles, providerById, providerFor, providers, verifyProviderConfigs } from "../../../core/accounts/providers.ts";
+import { findProfile } from "../../../core/machine/machine-state.ts";
 import { fancy, finish, header, line, paint, tone } from "../../../core/output/output.ts";
 import { plural, type Command } from "../shared.ts";
 
@@ -20,7 +20,7 @@ export const profileAdd: Command = {
     if (!name) throw new Error("Usage: dotagents profile add <name> [--default] [--color #RRGGBB] [--provider chatgpt]");
     header("profile add", name);
     setUpProfile(repo, { name, isDefault: args.default, color: args.color, provider: args.provider });
-    const profile = loadProfiles().find((a) => a.name === name);
+    const profile = findProfile(name, providerById(args.provider ?? "claude").id);
     const provider = profile && providerFor(profile);
     finish(profile && provider && !provider.account(profile) ? provider.addHint(name) : "");
   },
@@ -39,14 +39,14 @@ export const profileList: Command = {
     }
     header("profile list", `${plural(profiles.length, "profile")}`);
     const width = Math.max(...profiles.map((a) => a.name.length)) + 2;
-    const inSlot = providers().map((p) => p.slotProfile()?.name);
+    const inSlot = new Map(providers().map((p) => [p, p.slotProfile()?.name]));
     // With both providers in the list, one heading per group, as in usage.
     const grouped = new Set(profiles.map((a) => providerFor(a))).size > 1;
     let group: string | null = null;
     for (const a of profiles) {
       const who = providerFor(a).account(a);
       const email = who ? who.shown : "no saved login";
-      const slot = inSlot.includes(a.name) ? "in the slot" : "";
+      const slot = inSlot.get(providerFor(a)) === a.name ? "in the slot" : "";
       const plan = who ? providerFor(a).labels.plan(who.plan, who.seat) : null;
       if (!fancy) {
         console.log(`${a.name.padEnd(width)}${a.default ? "default  " : "         "}${email}${plan ? `  ${plan}` : ""}${slot ? `  ${slot}` : ""}`);
@@ -70,14 +70,15 @@ export const profileList: Command = {
 
 export const profileRemove: Command = {
   name: "profile remove",
-  usage: "<name>",
+  usage: "<name> [--provider claude|chatgpt]",
   summary: "forget a profile; its saved login is kept",
+  more: ["--provider: which provider's profile, when a Claude and a ChatGPT profile share the name"],
   group: "Profiles",
-  run({ positional }) {
+  run({ args, positional }) {
     const name = positional[0];
-    if (!name) throw new Error("Usage: dotagents profile remove <name>");
+    if (!name) throw new Error("Usage: dotagents profile remove <name> [--provider claude|chatgpt]");
     header("profile remove", name);
-    dropProfile(name);
+    dropProfile(name, { provider: args.provider ? providerById(args.provider).id : undefined });
     finish();
   },
 };

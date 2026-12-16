@@ -345,14 +345,14 @@ export function codexTitles(codexHome: string): Record<string, string> {
 }
 
 // The ChatGPT accounts this machine knows, by profile: dotagents' usage record of each ChatGPT
-// profile names its user (<state>/usage/<profile>.json); no login file is read.
+// profile names its user (<state>/usage/<profile>.chatgpt.json, <profile>.json before); no login file is read.
 export function knownCodexAccounts(): AccountLabels {
   const labels: AccountLabels = new Map();
   const usage = path.join(dotagentsState(), "usage");
   for (const name of fs.existsSync(usage) ? fs.readdirSync(usage).filter((n) => n.endsWith(".json")).sort() : []) {
     try {
       const data = JSON.parse(fs.readFileSync(path.join(usage, name), "utf8"));
-      if (isObject(data) && data.provider === "chatgpt" && str(data.user) && !labels.has(data.user)) labels.set(data.user, name.slice(0, -5));
+      if (isObject(data) && data.provider === "chatgpt" && str(data.user) && !labels.has(data.user)) labels.set(data.user, name.slice(0, -5).replace(/\.chatgpt$/, ""));
     } catch {
       // Being written, or not a record
     }

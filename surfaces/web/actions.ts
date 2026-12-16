@@ -3,7 +3,7 @@
 // them over, so a new action changes this file and not the entry point.
 
 import { openDesktop } from "../../core/machine/desktop.ts";
-import { loadMachine, loadProfiles, sideName, type Profile } from "../../core/machine/machine-state.ts";
+import { findProfile, loadMachine, sideName, type Profile } from "../../core/machine/machine-state.ts";
 import { launcherDir } from "../../core/accounts/profiles.ts";
 import { type SlotWrittenError, type SwitchResult, peerSwitch, switchProfile } from "../../core/accounts/switch.ts";
 import { providerFor } from "../../core/accounts/providers.ts";
@@ -13,17 +13,27 @@ import { log, logChange } from "../../core/machine/log.ts";
 import type { Action } from "./server.ts";
 import { archiveSession, removeSession } from "./sessions.ts";
 
-const known = (body: unknown): Profile | null => {
-  const name = (body as { profile?: unknown } | null)?.profile;
-  return typeof name === "string" ? loadProfiles().find((p) => p.name === name) ?? null : null;
+// The profile a request names: profile, and provider when a Claude and a ChatGPT profile share the
+// name. Without it such a name is refused, as on the command line: 409, and 404 for no profile.
+const known = (body: unknown): { profile: Profile } | Action => {
+  const { profile: name, provider } = (body ?? {}) as { profile?: unknown; provider?: unknown };
+  const missing = { status: 404, body: { ok: false, detail: "no such profile" } };
+  if (typeof name !== "string" || (provider !== undefined && provider !== "claude" && provider !== "chatgpt")) return missing;
+  try {
+    const profile = findProfile(name, provider);
+    return profile ? { profile } : missing;
+  } catch (err) {
+    return { status: 409, body: { ok: false, detail: (err as Error).message } };
+  }
 };
 
 type Serial = <T>(fn: () => Promise<T>) => Promise<T>;
 
 // The sidebar's switch request: validate the profile and side before touching either slot.
 async function switchAction(body: unknown, oneAtATime: Serial): Promise<Action> {
-  const profile = known(body);
-  if (!profile) return { status: 404, body: { ok: false, detail: "no such profile" } };
+  const found = known(body);
+  if (!("profile" in found)) return found;
+  const { profile } = found;
   const name = profile.name;
   const side = (body as { side?: unknown }).side;
   let peer;
@@ -39,14 +49,14 @@ async function switchAction(body: unknown, oneAtATime: Serial): Promise<Action> 
     // The account the profile holds here: the other side refuses its profile of that name holding another
     const expect = providerFor(profile).saved(profile)?.id;
     if (!expect) return { status: 409, body: { ok: false, detail: `${name} has no login saved here to check the other side's against` } };
-    const other = await oneAtATime(async () => peerSwitch(name, expect));
+    const other = await oneAtATime(async () => peerSwitch(name, expect, providerFor(profile).id));
     if (!other) return { status: 502, body: { ok: false, detail: "no other side" } };
     // next as on this side: only when that side's slot changed, even if its switch then failed
     return { status: other.ok ? 200 : 502, body: { ok: other.ok, detail: other.detail, ...(other.changed ? { next } : {}) } };
   }
   try {
     let result: SwitchResult | undefined;
-    const events = await oneAtATime(() => captureAsync(async () => void (result = await switchProfile({ name, here: side !== undefined }))));
+    const events = await oneAtATime(() => captureAsync(async () => void (result = await switchProfile({ name, here: side !== undefined, provider: providerFor(profile).id }))));
     const failed = events.filter((e) => e.kind === "result" && e.status === "failed");
     // As the switch command: next only when a slot changed, even when the other side then failed,
     // since the sessions on the side that changed still keep the old account
@@ -93,8 +103,9 @@ export function startActions() {
       return { status: failed.length ? 502 : 200, body: { ok: !failed.length, detail: failed.join("; ") } };
     },
     desktop: (body: unknown): Action => {
-      const profile = known(body);
-      if (!profile) return { status: 404, body: { ok: false, detail: "no such profile" } };
+      const found = known(body);
+      if (!("profile" in found)) return found;
+      const { profile } = found;
       const name = profile.name;
       let app;
       try {
