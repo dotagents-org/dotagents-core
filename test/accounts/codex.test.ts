@@ -583,3 +583,12 @@ test("install moves a ChatGPT profile's files from its bare name to <name>.chatg
   install();
   assert.deepEqual(moved(events), [], "a second run changes nothing");
 });
+
+test("profile list, piped, names the provider after the name when both have profiles", async (t) => {
+  const home = machine(t);
+  await twoSaved(home);
+  setUpProfile(REPO, { name: "hopper", desktop: null });
+  const run = spawnSync(process.execPath, [path.join(REPO, "cli.ts"), "profile", "list"], { env: process.env, encoding: "utf8" });
+  const lines = run.stdout.split("\n").filter((l) => /^(work|hopper|dijkstra) /.test(l)).map((l) => l.replace(/\s+/g, " ").split(" ").slice(0, 2).join(" "));
+  assert.deepEqual(lines, ["work Claude", "hopper Claude", "dijkstra ChatGPT", "hopper ChatGPT"]);
+});

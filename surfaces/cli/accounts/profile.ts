@@ -49,7 +49,9 @@ export const profileList: Command = {
       const slot = inSlot.get(providerFor(a)) === a.name ? "in the slot" : "";
       const plan = who ? providerFor(a).labels.plan(who.plan, who.seat) : null;
       if (!fancy) {
-        console.log(`${a.name.padEnd(width)}${a.default ? "default  " : "         "}${email}${plan ? `  ${plan}` : ""}${slot ? `  ${slot}` : ""}`);
+        // With both providers, the provider after the name, as switch says it: two profiles may share the name
+        const kind = grouped ? providerFor(a).labels.account.padEnd(Math.max(...providers().map((p) => p.labels.account.length)) + 2) : "";
+        console.log(`${a.name.padEnd(width)}${kind}${a.default ? "default  " : "         "}${email}${plan ? `  ${plan}` : ""}${slot ? `  ${slot}` : ""}`);
         continue;
       }
       if (grouped && group !== providerFor(a).labels.account) {
