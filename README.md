@@ -209,6 +209,7 @@ dotagents-config/
 | [`check [path]`](docs/commands.md#dotagents-check) | Runs the checklist on a workspace, changing nothing. |
 | [`workspaces`](docs/commands.md#dotagents-workspaces), [`untrack <path>`](docs/commands.md#dotagents-untrack) | Lists the tracked workspaces; stops tracking one. |
 | [`sessions`](docs/commands.md#dotagents-sessions), [`sessions rm`](docs/commands.md#dotagents-sessions-rm) | Lists Claude Code's and Codex's sessions on both sides, with the account of each; deletes them after one confirmation. |
+| [`agent start`, `wait`, `send`, `stop`, `list`](docs/commands.md#dotagents-agent) | Hands a task to another Claude Code or Codex agent, in the background, and brings its answer back. |
 | [`skills`](docs/commands.md#dotagents-skills), [`skills add`](docs/commands.md#dotagents-skills-add), [`skills remove`](docs/commands.md#dotagents-skills-remove) | Lists, registers and unregisters skills. |
 
 Every command that changes something takes `--dry-run`.

@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { profileAdd, profileList, profileRemove } from "./surfaces/cli/accounts/profile.ts";
+import { agentList, agentSend, agentStart, agentStop, agentWait } from "./surfaces/cli/agents/agent.ts";
 import { check } from "./surfaces/cli/workspace/check.ts";
 import { init } from "./surfaces/cli/workspace/init.ts";
 import { install } from "./surfaces/cli/machine/install.ts";
@@ -88,7 +89,7 @@ const start: Command = {
 };
 
 // In the order the help lists them.
-const COMMANDS: Command[] = [install, update, settingsPull, logs, doctor, profileAdd, profileList, profileRemove, switchCommand, login, usage, start, host, newWorkspace, init, check, workspaces, untrack, sessions, sessionsRm, skills, skillsAdd, skillsRemove];
+const COMMANDS: Command[] = [install, update, settingsPull, logs, doctor, profileAdd, profileList, profileRemove, switchCommand, login, usage, start, host, newWorkspace, init, check, workspaces, untrack, sessions, sessionsRm, agentStart, agentWait, agentSend, agentStop, agentList, skills, skillsAdd, skillsRemove];
 
 function help() {
   const cmd = ({ name, usage, summary, more = [] }: Command) => {
@@ -98,7 +99,7 @@ function help() {
     return [`  ${left}${pad}${summary}`, ...more.map((text) => `${" ".repeat(32)}${text}`)].join("\n");
   };
   const title = (t: string) => bold(t.toUpperCase());
-  const groups = (["Machine", "Profiles", "Workspace", "Skills"] as const).map(
+  const groups = (["Machine", "Profiles", "Workspace", "Agents", "Skills"] as const).map(
     (group) => `${title(group)}\n${COMMANDS.filter((c) => c.group === group).map(cmd).join("\n")}`
   );
   return `${brand()} ${muted(version)}  Claude Code and Codex configuration
@@ -116,8 +117,8 @@ ${title("Options")}
   ${bold("--color")}      (profile add) the profile's color, #RRGGBB
   ${bold("--provider")}   (profile add) claude (the default) or chatgpt; (switch, login, profile remove) which one, when a Claude and a ChatGPT profile share the name
   ${bold("--short")}      (usage) one line, for a prompt or a status line
-  ${bold("--json")}       (usage, sessions) the data, for scripts
-  ${bold("--all")}        (sessions) every project's sessions; (login) every Claude or ChatGPT login due for renewal
+  ${bold("--json")}       (usage, sessions, agent list) the data, for scripts
+  ${bold("--all")}        (sessions, agent list) every project's; (login) every Claude or ChatGPT login due for renewal
   ${bold("--refresh")}    (usage) ask Anthropic and OpenAI for fresh numbers first
   ${bold("--spend")}      (usage) what 1% of each window costs (Claude in dollars, ChatGPT in tokens), and where the spend went
   ${bold("--no-pull")}    (update) skip git pull, only reapply
@@ -126,6 +127,9 @@ ${title("Options")}
   ${bold("--here")}       (switch) only this side of the machine
   ${bold("--side")}       (logs) only that side: wsl or windows
   ${bold("--save")}       (switch) keep the login in the slot as this profile's
+  ${bold("--file")}       (agent start, agent send) read the text from a file; - is stdin
+  ${bold("--read-only")}  (agent start) the agent reads and answers, and changes no file
+  ${bold("--timeout")}    (agent wait) the seconds to wait
   ${bold("--help")}       show this help
   ${bold("--version")}    show the version
 
@@ -161,9 +165,9 @@ function fail(err: Error) {
 let args: CliArgs | null = null;
 try {
   args = parseArgs<CliArgs>(process.argv.slice(2), {
-    booleans: ["all", "default", "dry-run", "help", "here", "json", "no-pull", "refresh", "running", "short", "spend", "version", "watch", "wrap", "yes"],
+    booleans: ["all", "default", "dry-run", "help", "here", "json", "no-pull", "read-only", "refresh", "running", "short", "spend", "version", "watch", "wrap", "yes"],
     lists: ["skills"],
-    values: ["agent", "color", "expect", "from", "port", "provider", "save", "side"],
+    values: ["agent", "color", "expect", "file", "from", "port", "provider", "save", "side", "timeout"],
   });
 } catch (err) {
   fail(err as Error);

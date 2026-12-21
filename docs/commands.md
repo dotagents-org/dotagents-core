@@ -414,6 +414,26 @@ A Codex conversation can't be ended by dotagents, so it is never deleted while i
 
 `--yes` skips the questions and never deletes a running session, nor a Codex one it can't see; without a terminal, `sessions rm` needs `--yes`. `--dry-run` shows what would be deleted without deleting.
 
+## dotagents agent
+
+```bash
+dotagents agent start <claude|codex> <task> | --file <path> [--read-only]
+dotagents agent wait <id> [--timeout <seconds>]
+dotagents agent send <id> <message> | --file <path>
+dotagents agent stop <id>
+dotagents agent list [--all] [--json]
+```
+
+One agent, or you, hands a task to another, Claude Code or Codex, and reads its answer. The [`orchestrate`](../skills/orchestrate/SKILL.md) skill teaches an agent when and how.
+
+- **`start`** runs the agent in the current folder, in the background and with no terminal (`claude -p`, `codex exec`), and prints its id. It uses the account in the slot and your own settings, permissions included. With `--read-only` it may read and answer but not change files (Claude's plan mode, Codex's read-only sandbox). `--file -` reads the task from stdin.
+- **`wait`** prints the answer once the agent finishes; asked again, the same one. It exits 1 when the agent failed or was stopped, with the reason, and 124 when `--timeout` runs out, while the agent goes on.
+- **`send`** gives a finished agent its next message, in the same conversation. One that is still working refuses it.
+- **`stop`** ends a working agent and every process under it. It can still be sent a message afterwards.
+- **`list`** shows the agents started in this folder, or everywhere with `--all`: `working`, `done`, `error` or `stopped`.
+
+An agent started this way can't start, message or stop others. There is no limit on how many you start, nor on their usage. Tasks and answers stay in `<state>/agents/<id>/`, on this side of the machine.
+
 ## dotagents skills
 
 Lists the own skills and the registered third-party ones, each with the full description its author wrote, for third-party ones where it comes from, and the skills it [calls](skills.md#skills-that-call-other-skills).
@@ -450,12 +470,15 @@ Removes a skill from the catalog. Workspaces that already installed it keep it; 
 |---|---|---|
 | `--dry-run` | all that change something | Shows what would be done and changes nothing. |
 | `--skills a,b` | `init`, `new`, `skills add` | Skills to use, or to register. |
-| `--all` | `update`, `skills add`, `sessions`, `sessions rm` | Every tracked workspace, every skill of the source, or every project's sessions. |
+| `--all` | `update`, `skills add`, `sessions`, `sessions rm`, `agent list` | Every tracked workspace, every skill of the source, or every project's sessions or agents. |
 | `--wrap` | `init` | Move a repository into `<name>-workspace/` before applying the standards. |
 | `--default` | `profile add` | Opens the provider's standard Desktop app on Windows. One default profile per provider. |
 | `--color #RRGGBB` | `profile add` | The profile's color in the listings. |
 | `--short` | `usage` | One line, for a prompt or a status line. |
-| `--json` | `usage`, `sessions` | The data, for scripts. |
+| `--file <path>` | `agent start`, `agent send` | Read the text from a file; `-` is stdin. |
+| `--read-only` | `agent start` | The agent changes no file. |
+| `--timeout <seconds>` | `agent wait` | Stop waiting after that long. |
+| `--json` | `usage`, `sessions`, `agent list` | The data, for scripts. |
 | `--spend` | `usage` | What 1% of each window costs, and where the spend went. |
 | `--running` | `sessions` | Only the ids of the sessions this side's Claude Code runs. |
 | `--yes` | `init`, `new`, `skills add`, `sessions rm` | Never ask. |
@@ -501,6 +524,7 @@ When the output goes to a pipe or a file (CI, scripts), the same information com
 - `0`: everything ok, or only warnings.
 - `1`: at least one item was skipped or failed, a check item failed, or the command itself failed (a missing folder, a profile that doesn't exist).
 - `2`: the command line is wrong: an unknown command or option, or an option without its value. It says which, in one line.
+- `124`: `agent wait --timeout` ran out, and the agent goes on.
 
 An argument that starts with `--` but isn't an option goes after `--`: `dotagents check -- --odd-folder`.
 
@@ -512,5 +536,6 @@ An argument that starts with `--` but isn't an option goes after `--`: `dotagent
 | `DOTAGENTS_THEME` | `light` or `dark`: the background the colors are picked for. Without it, `COLORFGBG` when the terminal sets it, else dark. |
 | `FORCE_COLOR` | Sets the colors, with or without a terminal, over `NO_COLOR`: `0` turns them off, `1` is 16 colors, `2` is 256, `3` is 24-bit. With a value other than `0`, piped output keeps the terminal look. |
 | `CI` | Never asks questions. |
+| `DOTAGENTS_AGENT` | Set by `agent start` for the agent it runs: its id. With it set, `agent start`, `send` and `stop` refuse. |
 | `DOTAGENTS_STATE_DIR` | Folder of the machine's state: the tracked workspaces (`workspaces.json`) and the profiles (`profiles.json`). Default: `~/.config/dotagents`. |
 | `XDG_CONFIG_HOME` | Base of `~/.config` (the default state folder). |

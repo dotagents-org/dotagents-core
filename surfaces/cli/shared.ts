@@ -22,11 +22,14 @@ export type CliArgs = {
   provider?: string;
   agent?: string;
   expect?: string;
+  file?: string;
   json?: boolean;
+  "read-only"?: boolean;
   refresh?: boolean;
   running?: boolean;
   short?: boolean;
   spend?: boolean;
+  timeout?: string;
   watch?: boolean;
   skills?: string[];
 };
@@ -43,7 +46,7 @@ export type Command = {
   summary: string;
   // Extra help lines under the summary.
   more?: string[];
-  group: "Machine" | "Profiles" | "Workspace" | "Skills";
+  group: "Machine" | "Profiles" | "Workspace" | "Agents" | "Skills";
   run(ctx: Context): void | Promise<void>;
 };
 

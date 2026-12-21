@@ -4,7 +4,7 @@
 
 ```
 dotagents-core/
-├── skills/                    the skills dotagents itself uses: archive (its parser serves `sessions`), move-sessions
+├── skills/                    the skills dotagents itself uses: archive (its parser serves `sessions`), move-sessions, orchestrate (teaches `agent`)
 ├── standards/                 the .agents/ and .artifacts/ standards
 ├── templates/workspace/       AGENTS.md and INDEX.md for new workspaces
 ├── templates/config/          a generic configuration: the tests and the CI run against it, and it is where a new one starts
@@ -15,11 +15,13 @@ dotagents-core/
 │   ├── accounts/              the accounts: profiles, switch, login, usage; one file per provider in providers/
 │   ├── workspace/             the workspace standard, skills, third-party skills, memory, git exclusions
 │   ├── sessions/              Claude Code's sessions
+│   ├── agents/                the agents another one starts: agents.ts (their files and states), turn.ts (the process
+│   │                          behind one turn), clis.ts (how Claude Code and Codex run one)
 │   ├── machine/               this machine: the global install, its state, the other side, Desktop and taskbar, logs
 │   └── output/                what the commands print, and the theme every surface draws with
 ├── surfaces/                  the ways in, each using core/ only
 │   ├── cli/                   one file per command (its help, its questions, its run), in the help's groups:
-│   │                          accounts/, workspace/, machine/; shared.ts and prompts.ts serve them all
+│   │                          accounts/, workspace/, agents/, machine/; shared.ts and prompts.ts serve them all
 │   └── web/                   server.ts: the local API of dotagents start (127.0.0.1, token, live events, apiVersion);
 │                              actions.ts: what its buttons do (switch, refresh, desktop, the sessions' archive and delete);
 │                              sessions.ts: the sessions list and its two actions, validated at the boundary;
