@@ -142,7 +142,7 @@ test("DOTAGENTS_CONFIG points the configuration at a folder of your own", (t) =>
   fs.writeFileSync(path.join(mine, "skills", "third-party-skills.json"), JSON.stringify({ skills: [] }));
   withConfig(t, mine);
   // The skills dotagents brings come along; one of yours with the same name takes its place.
-  assert.deepEqual(listSkills(REPO).map((s) => s.name), ["archive", "mine-only", "move-sessions"]);
+  assert.deepEqual(listSkills(REPO).map((s) => s.name), ["archive", "mine-only", "move-sessions", "orchestrate"]);
   assert.equal(listSkills(REPO).find((s) => s.name === "archive")?.source, path.join(REPO, "skills", "archive"));
   writeSkill(path.join(mine, "skills"), "archive", "My own take.");
   assert.equal(listSkills(REPO).find((s) => s.name === "archive")?.source, path.join(mine, "skills", "archive"));
