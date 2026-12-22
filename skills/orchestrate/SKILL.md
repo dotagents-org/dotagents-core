@@ -38,7 +38,7 @@ Start it, wait, then check the result yourself: read the diff and run the tests.
 ## Review
 
 1. Start the other vendor with `--read-only`. Give it the goal, the diff (or the command that shows it) and the test results. Ask for findings with file, line and whether each one blocks, and for a last line `approve` or `revise`.
-2. Fix the blocking findings you agree with. For one you don't, write why.
+2. Check each blocking finding yourself, in the code or with a test, before you accept it: the other agent can be wrong, and agreeing just to get an approval hides the problem. Fix the ones that hold. For one that doesn't, write why, with the evidence.
 3. Send back what changed and your reasons, and wait. Repeat until it approves.
 4. When it keeps a finding you refused, stop and ask the user, with both sides in a few lines. Send the decision to the agent.
 
