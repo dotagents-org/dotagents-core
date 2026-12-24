@@ -5,7 +5,7 @@ import "../helpers.ts";
 
 test("login rejects a missing profile before starting either agent", async () => {
   let started = false;
-  await assert.rejects(loginProfile({ name: "missing", run: () => { started = true; return { ok: true, detail: "" }; }, codex: { run: () => { started = true; return { ok: true, detail: "" }; } } }), /There is no profile named missing/);
+  await assert.rejects(loginProfile({ name: "missing", run: { claude: () => { started = true; return { ok: true, detail: "" }; }, chatgpt: () => { started = true; return { ok: true, detail: "" }; } } }), /There is no profile named missing/);
   assert.equal(started, false);
 });
 

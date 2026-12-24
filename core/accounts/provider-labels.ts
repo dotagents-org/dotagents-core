@@ -8,13 +8,15 @@ import type { ProviderId } from "../machine/machine-state.ts";
 export type Labels = {
   // The account, in group headings and lists.
   account: string;
-  // The tool that holds the account's login in a slot.
+  // The tool the account signs in to.
   tool: string;
   // Who refuses a login and answers for the usage.
   company: string;
   // How a profile is called in "There is no ... named x".
   profile: string;
-  // What a profile with no saved login says in the usage view.
+  // What the switch says when it is done.
+  switched: string;
+  // What a profile with no login says in the usage view.
   noLogin: (name: string) => string;
   // The plan as the product names it, from the provider's ids, with the seat when the provider
   // tells it: "Team Standard" for Claude, "Business" for ChatGPT (the API still says team, its
@@ -31,7 +33,8 @@ export const LABELS: Record<ProviderId, Labels> = {
     tool: "Claude Code",
     company: "Anthropic",
     profile: "Claude profile",
-    noLogin: (name) => `no saved login: run dotagents login ${name}`,
+    switched: "New Claude Code sessions open in it. The ones already open stay in their account until you restart them.",
+    noLogin: (name) => `not signed in: run dotagents login ${name}`,
     // seatTier: team_standard, team_premium; the plan's own name goes before it once
     plan: (plan, seat) => {
       if (!plan) return null;
@@ -45,7 +48,8 @@ export const LABELS: Record<ProviderId, Labels> = {
     tool: "Codex",
     company: "OpenAI",
     profile: "ChatGPT profile",
-    noLogin: (name) => `no saved login: run dotagents login ${name}`,
+    switched: "New Codex sessions open in it. The ones already open stay in their account until you restart them.",
+    noLogin: (name) => `not signed in: run dotagents login ${name}`,
     // OpenAI tells no seat type
     plan: (plan) => (plan ? named({ team: "Business", business: "Business", plus: "Plus", pro: "Pro", enterprise: "Enterprise", free: "Free" }, plan) : null),
   },

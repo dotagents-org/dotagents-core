@@ -1,12 +1,12 @@
 // What the start API answers (docs/start-api.md), whole: Claude only, Claude and Codex, a Codex
-// profile in a slot on each side, the plan known and unknown. Fake logins on temporary folders.
+// profile current on each side, the plan known and unknown. Fake logins on temporary folders.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { saveMachine, saveProfile, sideName } from "../../core/machine/machine-state.ts";
+import { saveCurrent, saveMachine, saveProfile, sideName } from "../../core/machine/machine-state.ts";
 import { readAll, startAnswer } from "../../core/accounts/snapshot.ts";
 import { listedProfiles } from "../../core/accounts/providers.ts";
 import { quiet } from "../helpers.ts";
@@ -40,24 +40,30 @@ function machine(t: TestContext) {
     fs.rmSync(root, { recursive: true, force: true });
   });
   quiet();
-  const vault = (name: string, file: string) => path.join(home, "state", "vault", name, file);
-  const claude = (name: string, color: string, uuid: string, plan?: string, slot = false) => {
-    saveProfile({ name, configDir: path.join(home, `.claude-${name}`), color, ...(name === "turing" ? { default: true } : {}) });
-    put(vault(name, "credentials.json"), claudeCredentials(name, plan));
-    put(vault(name, "account.json"), JSON.stringify({ accountUuid: uuid, emailAddress: `${name}@example.com` }));
-    if (slot) {
-      put(path.join(home, ".claude", ".credentials.json"), claudeCredentials(name, plan));
-      put(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: uuid, emailAddress: `${name}@example.com` } }));
-    }
+  // Each profile in a folder of its own; current: the one new sessions open in.
+  const current = (id: "claude" | "chatgpt", name: string) => saveCurrent(id, { profile: name, env: {} });
+  const claude = (name: string, color: string, uuid: string, plan?: string, chosen = false) => {
+    const dir = path.join(home, `.claude-${name}`);
+    saveProfile({ name, configDir: dir, color, ...(name === "turing" ? { default: true } : {}) });
+    put(path.join(dir, ".credentials.json"), claudeCredentials(name, plan));
+    put(path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: uuid, emailAddress: `${name}@example.com` } }));
+    if (chosen) current("claude", name);
   };
   const codex = (name: string, color: string, user: string, plan?: string, isDefault = false) => {
-    saveProfile({ name, configDir: path.join(home, ".codex"), color, provider: "chatgpt", ...(isDefault ? { default: true } : {}) });
-    put(vault(`${name}.chatgpt`, "auth.json"), codexAuth(user, plan));
+    const dir = path.join(home, `.codex-${name}`);
+    saveProfile({ name, configDir: dir, color, provider: "chatgpt", ...(isDefault ? { default: true } : {}) });
+    put(path.join(dir, "auth.json"), codexAuth(user, plan));
   };
-  return { home, peer, claude, codex };
+  // The other side: dijkstra's account, in a profile of that name.
+  const codexThere = () => {
+    put(path.join(peer, ".codex", "auth.json"), codexAuth("user-dijkstra", "team"));
+    put(path.join(peer, ".config", "dotagents", "profiles.json"), JSON.stringify({ version: 4, profiles: [{ name: "dijkstra", configDir: path.join(peer, ".codex"), color: "#B8862B", provider: "chatgpt" }] }));
+    saveMachine({ peer: { name: peerName, home: peer, nativeHome: peer } });
+  };
+  return { home, peer, claude, codex, current, codexThere };
 }
 
-test("Claude only: no codex entry in current, the plan from the saved credentials, null when absent", (t) => {
+test("Claude only: no codex entry in current, the plan from the credentials, null when absent", (t) => {
   const m = machine(t);
   m.claude("turing", "#D77655", "uuid-t", "team", true);
   m.claude("lovelace", "#376B80", "uuid-l");
@@ -77,8 +83,7 @@ test("Claude and Codex: Claude first, Codex plan from the login, a current per p
   m.claude("turing", "#D77655", "uuid-t", "max", true);
   m.codex("hopper", "#7B61A8", "user-hopper", "team", true);
   m.codex("dijkstra", "#B8862B", "user-dijkstra");
-  fs.mkdirSync(path.join(m.home, ".codex"), { recursive: true });
-  fs.writeFileSync(path.join(m.home, ".codex", "auth.json"), codexAuth("user-hopper", "team"));
+  m.current("chatgpt", "hopper");
   const a = startAnswer(NOW);
   assert.deepEqual(a.profiles.map((p) => [p.name, p.provider, p.plan, p.state]), [["turing", "claude", "max", "no-data"], ["hopper", "chatgpt", "team", "no-data"], ["dijkstra", "chatgpt", null, "no-data"]]);
   assert.deepEqual(a.slots, { claude: { [sideName()]: "turing" }, chatgpt: { [sideName()]: "hopper" } });
@@ -89,37 +94,36 @@ test("Claude and Codex: Claude first, Codex plan from the login, a current per p
   assert.deepEqual(a.profiles.filter((p) => p.default).map((p) => p.name), ["turing", "hopper"]);
 });
 
-test("the profile in the slot comes first for each provider, in the API and in usage", (t) => {
+test("the current profile comes first for each provider, in the API and in usage", (t) => {
   const m = machine(t);
   m.claude("turing", "#D77655", "uuid-t", "team");
   m.claude("lovelace", "#376B80", "uuid-l", "team", true);
   m.codex("hopper", "#7B61A8", "user-hopper", "team");
   m.codex("dijkstra", "#B8862B", "user-dijkstra", "team");
-  put(path.join(m.home, ".codex", "auth.json"), codexAuth("user-dijkstra", "team"));
+  m.current("chatgpt", "dijkstra");
   const a = startAnswer(NOW);
   assert.deepEqual(a.profiles.map((p) => p.name), ["lovelace", "turing", "dijkstra", "hopper"]);
   assert.deepEqual([a.current.claude.profile, a.current.chatgpt!.profile], ["lovelace", "dijkstra"]);
   assert.deepEqual(readAll(NOW).map((p) => p.name), ["lovelace", "turing", "dijkstra", "hopper"]);
 });
 
-test("profile list orders like usage: by provider, the one in the slot first", (t) => {
+test("profile list orders like usage: by provider, the current one first", (t) => {
   const m = machine(t);
   m.codex("hopper", "#7B61A8", "user-hopper", "team");
   m.claude("turing", "#D77655", "uuid-t", "team");
   m.codex("dijkstra", "#B8862B", "user-dijkstra", "team");
   m.claude("lovelace", "#376B80", "uuid-l", "team", true);
-  put(path.join(m.home, ".codex", "auth.json"), codexAuth("user-dijkstra", "team"));
+  m.current("chatgpt", "dijkstra");
   assert.deepEqual(listedProfiles().map((p) => p.name), ["lovelace", "turing", "dijkstra", "hopper"]);
 });
 
-test("this side's slot comes first and wins ties for the current account", (t) => {
+test("this side's current one comes first and wins ties for the current account", (t) => {
   const m = machine(t);
   m.codex("knuth", "#6B7F4A", "user-knuth", "team");
   m.codex("dijkstra", "#B8862B", "user-dijkstra", "team");
   m.codex("hopper", "#7B61A8", "user-hopper", "team");
-  put(path.join(m.home, ".codex", "auth.json"), codexAuth("user-hopper", "team"));
-  put(path.join(m.peer, ".codex", "auth.json"), codexAuth("user-dijkstra", "team"));
-  saveMachine({ peer: { name: peerName, home: m.peer, nativeHome: m.peer } });
+  m.current("chatgpt", "hopper");
+  m.codexThere();
   const tied = startAnswer(NOW, { up: () => true });
   assert.deepEqual(tied.profiles.filter((p) => p.provider === "chatgpt").map((p) => p.name), ["hopper", "dijkstra", "knuth"]);
   assert.deepEqual(tied.current.chatgpt, { profile: "hopper", state: "asleep" });
@@ -137,14 +141,13 @@ test("the live usage's plan wins over the login's", (t) => {
   assert.equal(hopper.state, "ok");
 });
 
-test("a Codex profile in a slot on each side, and the peer's state", (t) => {
+test("a Codex profile current on each side, and the peer's state", (t) => {
   const m = machine(t);
   m.claude("turing", "#D77655", "uuid-t", "team", true);
   m.codex("hopper", "#7B61A8", "user-hopper", "team");
   m.codex("dijkstra", "#B8862B", "user-dijkstra", "team");
-  put(path.join(m.home, ".codex", "auth.json"), codexAuth("user-hopper", "team"));
-  put(path.join(m.peer, ".codex", "auth.json"), codexAuth("user-dijkstra", "team"));
-  saveMachine({ peer: { name: peerName, home: m.peer, nativeHome: m.peer } });
+  m.current("chatgpt", "hopper");
+  m.codexThere();
   const up = startAnswer(NOW, { up: () => true });
   assert.deepEqual(up.slots.chatgpt, { [sideName()]: "hopper", [peerName]: "dijkstra" });
   assert.deepEqual(up.sides, [sideName(), peerName]);
@@ -159,7 +162,7 @@ test("nothing in the answer carries a token or the ChatGPT user id", (t) => {
   const m = machine(t);
   m.claude("turing", "#D77655", "uuid-t", "team", true);
   m.codex("hopper", "#7B61A8", "user-hopper", "team");
-  put(path.join(m.home, ".codex", "auth.json"), codexAuth("user-hopper", "team"));
+  m.current("chatgpt", "hopper");
   put(path.join(m.home, "state", "usage", "hopper.chatgpt.json"), JSON.stringify({ version: 1, provider: "chatgpt", fetchedAtMs: NOW.getTime() - 60_000, user: "user-hopper", plan: "team", windows: [{ kind: "session", pct: 30, resetsAt: "2026-11-16T14:00:00Z" }], askedAtMs: NOW.getTime() - 60_000 }));
   const text = JSON.stringify(startAnswer(NOW));
   for (const leak of [secret("turing"), secret("user-hopper"), "user-hopper", "uuid-t", "@example.com", "grant-"]) assert.equal(text.includes(leak), false, leak);

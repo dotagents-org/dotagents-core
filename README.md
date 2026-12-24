@@ -48,10 +48,10 @@ dotagents keeps that configuration in a git repository of your own and applies i
 
 **Claude and ChatGPT accounts**
 
-- **Switch in place.** `dotagents switch` puts an account's login in its agent's slot (`~/.claude` for Claude Code, `~/.codex/auth.json` for Codex), on one side of the machine or both. Each login waits in a private vault; history and configuration stay shared.
+- **A folder per account.** Each account stays signed in in a folder of its own, so two work at the same time, and `dotagents switch` chooses the one new sessions open in, on one side of the machine or both. Conversations, skills and configuration are shared: a conversation goes on in another account.
 - **Usage, live.** The 5-hour and weekly windows of every account, with a projection to the reset, read from either side of the machine. Claude adds per-model windows when there are any; ChatGPT's usage comes through the Codex app-server.
 - **What 1% costs.** `usage --spend` relates each window's % to the tokens your sessions spent, from Claude Code's transcripts and Codex's rollouts: in dollars at the API's prices for Claude, in tokens for ChatGPT, by model and by folder.
-- **Logins kept alive.** `login --all` signs in again every Claude login about to run out and every ChatGPT login refused or not saved yet. `doctor` checks Node, Claude Code, Codex and every login, on both sides.
+- **Logins kept alive.** `login --all` signs in again every Claude login about to run out and every login refused or not signed in yet. `doctor` checks Node, Claude Code, Codex and every login, on both sides.
 - **A Desktop app per profile** on Windows, Claude Desktop or the ChatGPT app, with the profile's icon and its own taskbar button.
 
 **Everywhere**
@@ -102,14 +102,14 @@ The agent files live next to the repositories, never inside them. `new` clones s
 
 ### Several accounts, one view
 
-A profile is one Claude account, for Claude Code, or one ChatGPT account, for Codex. All Claude profiles share `~/.claude` and all ChatGPT ones share `~/.codex`, so history and configuration are the same whichever is in use. `switch` puts a profile's login in that slot, on one side of the machine or both, and the others wait in their vaults. `usage` and the sidebar show what each account has used, asked of Anthropic or OpenAI. On Windows, each profile also gets its own Desktop app.
+A profile is one Claude account, for Claude Code, or one ChatGPT account, for Codex. One profile of each provider uses the agent's own folder (`~/.claude`, `~/.codex`) and each other one has its own (`~/.claude-<name>`, `~/.codex-<name>`), with the conversations, the skills and the configuration shared, so history is the same whichever is in use. `switch` chooses the account new sessions open in, on one side of the machine or both; the sessions already open stay in theirs. `usage` and the sidebar show what each account has used, asked of Anthropic or OpenAI. On Windows, each profile also gets its own Desktop app.
 
 One account is enough: everything works the same with a single profile. More than one is for a person who holds several seats in their own name, under each provider's terms; see [Several accounts and the providers' terms](docs/security.md#several-accounts-and-the-providers-terms).
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/accounts-dark.svg">
-    <img alt="Profiles work (Claude) and work-gpt (ChatGPT), each with a vault; switch puts one in its agent's slot on WSL and Windows; the live usage shows in dotagents usage and, through dotagents start, in the dotagents sidebar" src="assets/readme/accounts-light.svg" width="840">
+    <img alt="Profiles work (Claude) and work-gpt (ChatGPT), each in a folder of its own; switch chooses the one new sessions open in on WSL and Windows; the live usage shows in dotagents usage and, through dotagents start, in the dotagents sidebar" src="assets/readme/accounts-light.svg" width="840">
   </picture>
 </p>
 
@@ -199,8 +199,9 @@ dotagents-config/
 | [`settings pull`](docs/commands.md#dotagents-settings-pull) | Brings a Claude Code settings change made with `/config` back into the configuration repository. |
 | [`doctor`](docs/commands.md#dotagents-doctor), [`logs`](docs/commands.md#dotagents-logs) | Check Node.js, Claude Code and Codex on each side, the other side and every login, or read the product logs. |
 | [`profile add <name>`](docs/commands.md#dotagents-profile-add), [`profile list`](docs/commands.md#dotagents-profile-list), [`profile remove`](docs/commands.md#dotagents-profile-remove) | Manage Claude and ChatGPT profiles. On Windows each profile gets a Desktop launcher. |
-| [`switch <profile>`](docs/commands.md#dotagents-switch) | Puts a profile's login in its agent's slot (`~/.claude` or `~/.codex`) on both sides (`--here` for one), keeping each account's login in a vault. |
-| [`login <profile>`](docs/commands.md#dotagents-login) | Signs a profile in again on this side when its login runs out, keeping the new login in its vault; `--all` for every Claude login running out and every ChatGPT one refused or not saved. |
+| [`switch <profile>`](docs/commands.md#dotagents-switch) | Chooses the account new sessions open in, on both sides (`--here` for one). |
+| [`run <profile> [-- …]`](docs/commands.md#dotagents-run) | Opens Claude Code or Codex in a profile's account in this terminal, whatever the current one is. |
+| [`login <profile>`](docs/commands.md#dotagents-login) | Signs a profile in on this side, into its own folder; `--all` for every Claude login running out and every one refused or not signed in. |
 | [`usage`](docs/commands.md#dotagents-usage) | How much of each profile's plan is used, with a projection to the reset, asked of Anthropic or OpenAI (`--refresh` asks now); `--spend`, what 1% of each window costs. |
 | [`start`](docs/commands.md#dotagents-start) | Starts the accounts' local API on 127.0.0.1, live, which the dotagents sidebar reads. |
 | [`host`](docs/commands.md#dotagents-host) | Runs the agents' terminals for the dotagents sidebar, one per side, so they outlive a window reload; the sidebar starts it. |

@@ -31,7 +31,7 @@ async function fetchUnlocked(p: Profile, options: UsageOptions): Promise<LiveRes
   const askedAt = Number(record.askedAtMs) || 0;
   const wait = Math.max(usage.forceable && options.force ? 0 : askedAt + usage.every(p), Number(record.retryAtMs) || 0) - now();
   if (wait > 0) return { status: "ok", detail: record.error ? `${record.error}; again in ${Math.ceil(wait / 1000)}s` : `asked ${Math.round((now() - askedAt) / 1000)}s ago` };
-  if (!usage.hasLogin(p)) return { status: "failed", detail: "no login saved for it" };
+  if (!providerFor(p).login(p.configDir)) return { status: "failed", detail: "not signed in" };
   if (state.dryRun) return { status: "ok", detail: usage.dryRun };
 
   writeRecord(keyOf(p), { ...record, askedAtMs: now() });

@@ -2,8 +2,9 @@
 // ~/.config/dotagents/ (or $DOTAGENTS_STATE_DIR):
 // - workspaces.json: the workspaces tracked since `dotagents init` (until `dotagents untrack`),
 //   so `dotagents update --all` can reach all of them;
-// - profiles.json: the Claude profiles of this machine, each with its config folder (accounts.json
-//   in earlier versions, read and moved by the first write);
+// - profiles.json: the profiles of this machine, each with its config folder (accounts.json in
+//   earlier versions, read and moved by the first write);
+// - current.json: the profile of each provider new sessions open in;
 // - machine.json: what install found about this machine: the other side (Windows from WSL, WSL
 //   from Windows), whose caches the usage reads too;
 // - copies.json: what install last copied to each settings copy (Windows), so it can tell a change
@@ -61,13 +62,13 @@ function writeStateFile(file: string, version: number, body: Record<string, unkn
   fs.renameSync(tmp, file);
 }
 
-// provider: whose account the profile holds, Claude when absent (ADR 0007). Only a Codex profile
-// writes it, and it raises the file to version 3 (2 named the provider codex), so a dotagents that knows only Claude, or
-// the ChatGPT account as codex, stops instead of treating it as another one; a file of Claude profiles stays at version 1.
+// provider: whose account the profile holds, Claude when absent (ADR 0007). configDir: the account's
+// own folder (ADR 0010). Version 4 says each profile has one: an older dotagents, which would take every
+// profile back to one folder, stops instead.
 export type ProviderId = "claude" | "chatgpt";
 export type Profile = { name: string; configDir: string; color: string; default?: boolean; provider?: ProviderId };
 
-const PROFILES = { name: "profiles.json", version: 3 };
+const PROFILES = { name: "profiles.json", version: 4 };
 export const providerOf = (p: { provider?: ProviderId }): ProviderId => p.provider ?? "claude";
 
 // The colors given to profiles in the order they are added, unless --color picks one. None is
@@ -99,7 +100,7 @@ export const claudeProfiles = () => loadProfiles().filter((p) => providerOf(p) =
 
 // Writes the profiles, and drops the accounts.json they may have come from.
 function writeProfiles(profiles: Profile[]) {
-  writeStateFile(profilesFile(), profiles.some((p) => providerOf(p) !== "claude") ? 3 : 1, { profiles });
+  writeStateFile(profilesFile(), PROFILES.version, { profiles });
   if (!state.dryRun) fs.rmSync(legacyProfilesFile(), { force: true });
 }
 
@@ -125,7 +126,7 @@ export function findProfile(name: string, provider?: ProviderId): Profile | unde
   return found[0];
 }
 
-// What a profile's files are kept under, in the vault and the usage folder: its name for Claude, as
+// What a profile's files are kept under, in the usage folder (and in the vault of earlier versions): its name for Claude, as
 // always, and <name>.<provider> for the others, so two providers' profiles of one name never share
 // a file (a name holds no dot).
 export const profileKey = (name: string, provider: ProviderId) => (provider === "claude" ? name : `${name}.${provider}`);
@@ -154,6 +155,31 @@ export function removeProfile(name: string, provider: ProviderId) {
   const kept = all.filter((a) => !same(a, name, provider));
   writeProfiles(kept);
   return kept.length < all.length;
+}
+
+// The current account of each provider, the one new sessions open in (dotagents switch), with the
+// variables that open its agent there (null: taken away). The sidebar reads this file at each launch.
+export type Current = { profile: string; env: Record<string, string | null> };
+const CURRENT = { name: "current.json", version: 1 };
+
+export const currentFile = (dir = stateDir()) => path.join(dir, CURRENT.name);
+
+const isCurrent = (v: unknown): v is Current => {
+  const c = v as Current;
+  return typeof v === "object" && v !== null && typeof c.profile === "string" && typeof c.env === "object" && c.env !== null;
+};
+
+export function loadCurrent(dir?: string): Partial<Record<ProviderId, Current>> {
+  const { claude, chatgpt } = readStateFile(currentFile(dir), CURRENT.version) ?? {};
+  return { ...(isCurrent(claude) ? { claude } : {}), ...(isCurrent(chatgpt) ? { chatgpt } : {}) };
+}
+
+// Null: the provider has no profile anymore. False when the file already says it.
+export function saveCurrent(provider: ProviderId, current: Current | null): boolean {
+  const { [provider]: was, ...others } = loadCurrent();
+  if (JSON.stringify(was ?? null) === JSON.stringify(current)) return false;
+  writeStateFile(currentFile(), CURRENT.version, { ...others, ...(current ? { [provider]: current } : {}) });
+  return true;
 }
 
 // Skills dotagents renamed, old name to new: the tracked lists read the new one.
@@ -258,7 +284,7 @@ export function peerProfiles(peer: Peer): { profiles: Profile[] } | { error: str
   } catch {
     return { error: `${file} is not valid JSON` };
   }
-  if (![1, 2, PROFILES.version].includes(data?.version ?? 0)) return { error: `${file} has an unsupported format version; check dotagents on both sides` };
+  if (![1, 2, 3, PROFILES.version].includes(data?.version ?? 0)) return { error: `${file} has an unsupported format version; check dotagents on both sides` };
   if (Array.isArray(data.profiles) && data.profiles.some((p) => p?.provider === "codex")) return { error: `${file} uses the legacy codex provider; migrate it to chatgpt on ${peer.name}` };
   if (!Array.isArray(data.profiles) || !data.profiles.every(isProfile)) return { error: `${file} has an invalid profile list` };
   return { profiles: data.profiles };

@@ -1,5 +1,5 @@
 // Live usage (ADR 0003): each profile's usage asked of Anthropic with the login Claude Code keeps,
-// renewed only when it is about to expire and written back to the copy it came from. The network
+// renewed only once it has expired and written back to the folder it came from. The network
 // is a fake here, and the credentials too.
 
 import assert from "node:assert/strict";
@@ -14,7 +14,6 @@ import { readRecord } from "../../core/accounts/usage-record.ts";
 import { loadProfiles, saveProfile } from "../../core/machine/machine-state.ts";
 import { readClaudeUsage as readUsage } from "../../core/accounts/providers/claude-snapshot.ts";
 import { startAnswer } from "../../core/accounts/snapshot.ts";
-import { switchProfile } from "../../core/accounts/switch.ts";
 import { state } from "../../core/state.ts";
 import { loginMark } from "../../core/accounts/providers/claude-store.ts";
 import { withLoginLock } from "../../core/accounts/vault.ts";
@@ -27,7 +26,7 @@ const creds = (token: string, expiresAt: number) =>
   JSON.stringify({ claudeAiOauth: { accessToken: `at-${token}`, refreshToken: `rt-${token}`, expiresAt, scopes: ["user:inference"], subscriptionType: "team" } });
 const account = (uuid: string) => ({ accountUuid: uuid, emailAddress: `${uuid}@example.com` });
 
-// work is in the slot (~/.claude); personal's login is in its vault.
+// work is in ~/.claude; personal in its own folder.
 function machine(t: TestContext, { work = HOUR, personal = HOUR } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "dotagents-live-"));
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, DOTAGENTS_STATE_DIR: process.env.DOTAGENTS_STATE_DIR };
@@ -43,16 +42,15 @@ function machine(t: TestContext, { work = HOUR, personal = HOUR } = {}) {
   fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
   fs.writeFileSync(path.join(home, ".claude", ".credentials.json"), creds("work1", NOW + work));
   fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ numStartups: 3, oauthAccount: account("uuid-work") }));
-  const vault = path.join(home, "state", "vault", "personal");
-  fs.mkdirSync(vault, { recursive: true });
-  fs.writeFileSync(path.join(vault, "credentials.json"), creds("personal1", NOW + personal));
-  fs.writeFileSync(path.join(vault, "account.json"), JSON.stringify(account("uuid-personal")));
+  fs.mkdirSync(path.join(home, ".claude-personal"));
+  fs.writeFileSync(path.join(home, ".claude-personal", ".credentials.json"), creds("personal1", NOW + personal));
+  fs.writeFileSync(path.join(home, ".claude-personal", ".claude.json"), JSON.stringify({ oauthAccount: account("uuid-personal") }));
   return home;
 }
 
 const profile = (name: string) => loadProfiles().find((p) => p.name === name)!;
-const slotCreds = (home: string) => JSON.parse(fs.readFileSync(path.join(home, ".claude", ".credentials.json"), "utf8")).claudeAiOauth;
-const vaultCreds = (home: string) => JSON.parse(fs.readFileSync(path.join(home, "state", "vault", "personal", "credentials.json"), "utf8")).claudeAiOauth;
+const credsFile = (home: string, name: string) => path.join(home, name === "work" ? ".claude" : ".claude-personal", ".credentials.json");
+const credsOf = (home: string, name: string) => JSON.parse(fs.readFileSync(credsFile(home, name), "utf8")).claudeAiOauth;
 
 type Call = { url: string; method: string; headers: Record<string, string>; body?: string };
 
@@ -78,7 +76,7 @@ function anthropic(answers: { usage?: number; token?: number; retryAfter?: strin
 
 const clock = (at: number) => () => at;
 
-test("each profile is asked with the login it lives in: the slot's, or its vault's; the token never reaches the record", async (t) => {
+test("each profile is asked with the login in its folder; the token never reaches the record", async (t) => {
   const home = machine(t);
   const { calls, fetcher } = anthropic();
   quiet();
@@ -105,65 +103,37 @@ test("a profile is asked at most once a minute, by any number of runs", async (t
   assert.equal(calls.length, 2);
 });
 
-test("a usage query waiting for the login lock follows the profile into its vault after a switch", async (t) => {
-  machine(t);
-  await switchProfile({ save: "work" });
-  const { fetcher, calls } = anthropic();
-  let pending: ReturnType<typeof fetchUsage> | undefined;
-  await switchProfile({ name: "personal", here: true, afterSave: () => {
-    pending = fetchUsage(profile("work"), { fetcher, now: clock(NOW) });
-  } });
-  assert.ok(pending);
-  assert.equal((await pending).status, "updated");
-  assert.equal(calls[0]?.headers.authorization, "Bearer at-work1");
-  assert.equal(readRecord("work").accountUuid, "uuid-work");
-  assert.equal(readUsage(new Date(NOW)).find((p) => p.name === "work")?.windows[0]?.pct, 40);
-});
-
-test("a refusal marks the login used by the query after the slot changes", async (t) => {
-  machine(t);
-  await switchProfile({ save: "work" });
+test("a refusal marks the login the query used, not one signed in meanwhile", async (t) => {
+  const home = machine(t);
   const fetcher: Fetcher = async () => {
-    await switchProfile({ name: "personal", here: true });
+    fs.writeFileSync(credsFile(home, "work"), creds("work2", NOW + HOUR));
     return { status: 401, headers: new Headers(), text: "" };
   };
   assert.equal((await fetchUsage(profile("work"), { fetcher, now: clock(NOW) })).status, "failed");
   assert.equal(readRecord("work").refused, loginMark(creds("work1", NOW)));
 });
 
-test("the vault's copy is renewed a few minutes early, and the rotated token replaces it in place", async (t) => {
+test("a login, which Claude Code renews itself, is renewed only once it has expired, and the rotated token replaces it in place", async (t) => {
   const home = machine(t, { personal: 2 * 60_000 });
   const { calls, fetcher } = anthropic();
-  const res = await fetchUsage(profile("personal"), { fetcher, now: clock(NOW) });
+  await fetchUsage(profile("personal"), { fetcher, now: clock(NOW) });
+  assert.ok(!calls.some((c) => c.url.includes("/oauth/token")), "two minutes left: Claude Code's turn");
+  const later = NOW + 3 * 60_000;
+  const res = await fetchUsage(profile("personal"), { fetcher, now: clock(later) });
   assert.equal(res.status, "updated");
   const renewal = calls.find((c) => c.url.includes("/oauth/token"))!;
   assert.deepEqual(JSON.parse(renewal.body!), { grant_type: "refresh_token", client_id: "9d1c250a-e61b-44d9-88ed-5944d1962f5e", refresh_token: "rt-personal1" });
   assert.match(renewal.headers["user-agent"], /^dotagents\/\d+\.\d+\.\d+/);
-  const saved = vaultCreds(home);
+  const saved = credsOf(home, "personal");
   assert.equal(saved.refreshToken, "rt-personal1-new");
   assert.equal(saved.accessToken, "at-personal1-new");
-  assert.equal(saved.expiresAt, NOW + 28_800_000);
+  assert.equal(saved.expiresAt, later + 28_800_000);
   assert.equal(saved.subscriptionType, "team", "the rest of the credentials stays");
-  if (process.platform !== "win32") assert.equal(fs.statSync(path.join(home, "state", "vault", "personal", "credentials.json")).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal(fs.statSync(credsFile(home, "personal")).mode & 0o777, 0o600);
   assert.equal(calls.at(-1)!.headers.authorization, "Bearer at-personal1-new");
-  assert.equal(slotCreds(home).refreshToken, "rt-work1", "the slot is untouched");
+  assert.equal(credsOf(home, "work").refreshToken, "rt-work1", "the other account is untouched");
   const renewalLog = fs.readFileSync(path.join(home, "state", "logs", "core.log"), "utf8");
   assert.match(renewalLog, /^\S+ info Claude login: renewed and saved the login\n$/);
-});
-
-test("the slot's copy, which Claude Code renews itself, is renewed only once it has expired, and only in the slot", async (t) => {
-  const home = machine(t, { work: 2 * 60_000 });
-  // The vault holds the same token as the slot, as after a switch: a renewal must not spend it there.
-  fs.mkdirSync(path.join(home, "state", "vault", "work"), { recursive: true });
-  fs.copyFileSync(path.join(home, ".claude", ".credentials.json"), path.join(home, "state", "vault", "work", "credentials.json"));
-  fs.writeFileSync(path.join(home, "state", "vault", "work", "account.json"), JSON.stringify(account("uuid-work")));
-  const { calls, fetcher } = anthropic();
-  await fetchUsage(profile("work"), { fetcher, now: clock(NOW) });
-  assert.ok(!calls.some((c) => c.url.includes("/oauth/token")), "two minutes left: Claude Code's turn");
-  await fetchUsage(profile("work"), { fetcher, now: clock(NOW + 3 * 60_000) });
-  assert.ok(calls.some((c) => c.url.includes("/oauth/token")), "expired: renewed");
-  assert.equal(slotCreds(home).refreshToken, "rt-work1-new");
-  assert.equal(JSON.parse(fs.readFileSync(path.join(home, "state", "vault", "work", "credentials.json"), "utf8")).claudeAiOauth.refreshToken, "rt-work1", "the vault isn't the live copy");
 });
 
 test("a 429 backs off, as long as it asks, and keeps the numbers already there with the error next to them", async (t) => {
@@ -182,13 +152,13 @@ test("a 429 backs off, as long as it asks, and keeps the numbers already there w
 
 test("a renewal Anthropic refuses changes no credentials and says to sign in again", async (t) => {
   const home = machine(t, { personal: -HOUR });
-  const before = fs.readFileSync(path.join(home, "state", "vault", "personal", "credentials.json"), "utf8");
+  const before = fs.readFileSync(credsFile(home, "personal"), "utf8");
   const { calls, fetcher } = anthropic({ token: 400 });
   const res = await fetchUsage(profile("personal"), { fetcher, now: clock(NOW) });
   assert.equal(res.status, "failed");
   assert.match(res.detail, /Refresh token expired/);
   assert.ok(!calls.some((c) => c.url.includes("/api/oauth/usage")));
-  assert.equal(fs.readFileSync(path.join(home, "state", "vault", "personal", "credentials.json"), "utf8"), before);
+  assert.equal(fs.readFileSync(credsFile(home, "personal"), "utf8"), before);
 });
 
 test("an Anthropic error keeps useful text and masks identities and credentials, including in old usage records", async (t) => {

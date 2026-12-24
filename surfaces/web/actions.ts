@@ -5,7 +5,7 @@
 import { openDesktop } from "../../core/machine/desktop.ts";
 import { findProfile, loadMachine, sideName, type Profile } from "../../core/machine/machine-state.ts";
 import { launcherDir } from "../../core/accounts/profiles.ts";
-import { type SlotWrittenError, type SwitchResult, peerSwitch, switchProfile } from "../../core/accounts/switch.ts";
+import { type SwitchResult, peerSwitch, switchProfile } from "../../core/accounts/switch.ts";
 import { providerFor } from "../../core/accounts/providers.ts";
 import { refreshUsage } from "../../core/accounts/usage-refresh.ts";
 import { captureAsync } from "../../core/output/output.ts";
@@ -29,7 +29,7 @@ const known = (body: unknown): { profile: Profile } | Action => {
 
 type Serial = <T>(fn: () => Promise<T>) => Promise<T>;
 
-// The sidebar's switch request: validate the profile and side before touching either slot.
+// The sidebar's switch request: validate the profile and side before changing either.
 async function switchAction(body: unknown, oneAtATime: Serial): Promise<Action> {
   const found = known(body);
   if (!("profile" in found)) return found;
@@ -44,29 +44,28 @@ async function switchAction(body: unknown, oneAtATime: Serial): Promise<Action> 
   }
   if (side !== undefined && side !== sideName() && side !== peer?.name) return { status: 404, body: { ok: false, detail: "no such side" } };
   // What to do after a switch, as the switch command says it: the open sessions' account
-  const next = providerFor(profile).switched;
+  const next = providerFor(profile).labels.switched;
   if (side !== undefined && side === peer?.name) {
     // The account the profile holds here: the other side refuses its profile of that name holding another
-    const expect = providerFor(profile).saved(profile)?.id;
-    if (!expect) return { status: 409, body: { ok: false, detail: `${name} has no login saved here to check the other side's against` } };
+    const expect = providerFor(profile).login(profile.configDir)?.id;
+    if (!expect) return { status: 409, body: { ok: false, detail: `${name} isn't signed in here, to check the other side's against` } };
     const other = await oneAtATime(async () => peerSwitch(name, expect, providerFor(profile).id));
     if (!other) return { status: 502, body: { ok: false, detail: "no other side" } };
-    // next as on this side: only when that side's slot changed, even if its switch then failed
+    // next as on this side: only when that side's account changed, even if its switch then failed
     return { status: other.ok ? 200 : 502, body: { ok: other.ok, detail: other.detail, ...(other.changed ? { next } : {}) } };
   }
   try {
     let result: SwitchResult | undefined;
-    const events = await oneAtATime(() => captureAsync(async () => void (result = await switchProfile({ name, here: side !== undefined, provider: providerFor(profile).id }))));
+    const events = await oneAtATime(() => captureAsync(async () => void (result = switchProfile({ name, here: side !== undefined, provider: providerFor(profile).id }))));
     const failed = events.filter((e) => e.kind === "result" && e.status === "failed");
-    // As the switch command: next only when a slot changed, even when the other side then failed,
+    // As the switch command: next only when an account changed, even when the other side then failed,
     // since the sessions on the side that changed still keep the old account
-    const changed = result?.slotChanged || result?.otherChanged ? { next } : {};
+    const changed = result?.changed || result?.otherChanged ? { next } : {};
     if (failed.length) return { status: 502, body: { ok: false, detail: failed.map((e) => ("detail" in e ? e.detail : "")).join("; "), ...changed } };
     return { status: 200, body: { ok: true, detail: `now ${name}`, ...changed } };
   } catch (err) {
     log("core", "error", "start switch", err as Error);
-    // A slot written before the step that threw: the sessions on it keep the old account all the same
-    return { status: 409, body: { ok: false, detail: (err as Error).message, ...((err as SlotWrittenError).slotChanged ? { next } : {}) } };
+    return { status: 409, body: { ok: false, detail: (err as Error).message } };
   }
 }
 

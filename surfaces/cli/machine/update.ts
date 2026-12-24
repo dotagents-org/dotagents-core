@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { runWithSpinner } from "../../../core/common.ts";
-import { installProviders } from "../../../core/accounts/providers.ts";
 import { applyPeer } from "../../../core/machine/peer.ts";
 import { installProfiles } from "../../../core/accounts/profiles.ts";
 import { checkWarn, displayPath, fancy, finish, header, line, report, section, tone } from "../../../core/output/output.ts";
@@ -46,9 +45,8 @@ export const update: Command = {
       }
     }
 
-    installProfiles(repo);
+    await installProfiles(repo);
     applyPeer();
-    installProviders(repo);
 
     if (args.all) {
       for (const w of loadWorkspaces()) {

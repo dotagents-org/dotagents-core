@@ -12,17 +12,8 @@ export type Point = { account?: string; at: string; session: number | null; week
 export const historyFile = (name: string, dir = stateDir()) => path.join(dir, "usage", `${name}.history.jsonl`);
 const accountChangedFile = (name: string) => path.join(stateDir(), "usage", `${name}.account-changed`);
 
-// Keep unlabelled readings on disk, but stop assigning them after a profile takes another login.
-export function recordAccountChange(name: string) {
-  const file = accountChangedFile(name);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  try {
-    fs.writeFileSync(file, "", { flag: "wx", mode: 0o600 });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-  }
-}
-
+// Left by the versions that switched logins in place: the unlabelled readings stay on disk, but are no
+// longer given to the profile's account.
 export function hasAccountChange(name: string) {
   try {
     fs.statSync(accountChangedFile(name));

@@ -102,20 +102,6 @@ test("install records the other side it finds, changes nothing the second time, 
   assert.deepEqual(loadMachine(), {});
 });
 
-test("a slot that holds another account's login doesn't lend its cache to the profile whose folder it is", (t) => {
-  const { home } = machine(t);
-  // The switch in place put personal in the slot, work's folder: work's login waits in its vault.
-  fs.writeFileSync(path.join(home, ".claude.json"), state("uuid-b", cache("uuid-b", "2026-10-28T11:50:00Z", 70)));
-  fs.writeFileSync(path.join(home, ".claude", ".credentials.json"), "{}");
-  const vault = path.join(home, "state", "vault", "work");
-  fs.mkdirSync(vault, { recursive: true });
-  fs.writeFileSync(path.join(vault, "credentials.json"), "{}");
-  fs.writeFileSync(path.join(vault, "account.json"), JSON.stringify({ accountUuid: "uuid-a" }));
-  const work = readUsage(NOW).find((p) => p.name === "work")!;
-  assert.equal(work.state, "other-account");
-  assert.deepEqual(work.windows, []);
-});
-
 // The other side as a long-running reader sees it: asked whether it is up, and which sessions run.
 const known = (home: string, peer: string) => {
   fs.writeFileSync(path.join(home, ".claude.json"), state("uuid-a", cache("uuid-a", "2026-10-28T09:00:00Z", 10)));
@@ -132,7 +118,7 @@ test("a side that isn't up isn't read, so reading never wakes it", (t) => {
   assert.equal(work.from, undefined);
 });
 
-test("the other side's running sessions count for the account in its slot", (t) => {
+test("the other side's running sessions count for the account of the folder they run in", (t) => {
   const { home, peer } = machine(t);
   known(home, peer);
   fs.mkdirSync(path.join(peer, ".claude", "sessions"), { recursive: true });
@@ -201,22 +187,12 @@ test("watchPeer takes the other side as up until its first answer, then says wha
   assert.equal(view.up(peer), false);
 });
 
-test("the account in this side's slot comes first, the others after in their order", (t) => {
-  const { home } = machine(t);
-  // personal's login is in the slot (~/.claude) and in its own folder.
-  fs.writeFileSync(path.join(home, ".claude", ".credentials.json"), "{}");
-  fs.writeFileSync(path.join(home, ".claude.json"), state("uuid-b", cache("uuid-b", "2026-10-28T11:50:00Z", 30)));
-  fs.writeFileSync(path.join(home, ".claude-personal", ".credentials.json"), "{}");
-  fs.writeFileSync(path.join(home, ".claude-personal", ".claude.json"), state("uuid-b"));
-  assert.deepEqual(readUsage(NOW).map((p) => p.name), ["personal", "work"]);
-});
-
-test("the current account is the one in a slot in the worst state: one account, or the worse of the two sides", () => {
+test("the current account is the one of a side in the worst state: one account, or the worse of the two sides", () => {
   const list = [
     { name: "work", color: "#D77655", state: "ok" as const, fetchedAt: NOW, windows: [{ kind: "session" as const, pct: 20, resetsAt: new Date("2026-10-28T14:00:00Z"), reset: false }] },
     { name: "personal", color: "#376B80", state: "ok" as const, fetchedAt: NOW, windows: [{ kind: "session" as const, pct: 80, resetsAt: new Date("2026-10-28T14:00:00Z"), reset: false }] },
   ];
   assert.deepEqual(currentFor(list, { WSL: "work", Windows: "work" }, NOW), { profile: "work", state: "ok" });
   assert.deepEqual(currentFor(list, { WSL: "work", Windows: "personal" }, NOW), { profile: "personal", state: "warn" }, "the worse of the two");
-  assert.deepEqual(currentFor(list, {}, NOW), { profile: "dotagents", state: "warn" }, "no account in a slot: the brand, in the worst state of all");
+  assert.deepEqual(currentFor(list, {}, NOW), { profile: "dotagents", state: "warn" }, "no account on a side: the brand, in the worst state of all");
 });

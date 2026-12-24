@@ -17,6 +17,7 @@ import { newWorkspace } from "./surfaces/cli/workspace/new.ts";
 import type { CliArgs, Command } from "./surfaces/cli/shared.ts";
 import { sessions, sessionsRm } from "./surfaces/cli/workspace/sessions.ts";
 import { settingsPull } from "./surfaces/cli/machine/settings.ts";
+import { run } from "./surfaces/cli/accounts/run.ts";
 import { switchCommand } from "./surfaces/cli/accounts/switch.ts";
 import { login } from "./surfaces/cli/accounts/login.ts";
 import { skills, skillsAdd, skillsRemove } from "./surfaces/cli/workspace/skills.ts";
@@ -28,6 +29,7 @@ import { doctor } from "./surfaces/cli/machine/doctor.ts";
 import { startServer } from "./surfaces/web/server.ts";
 import { startActions } from "./surfaces/web/actions.ts";
 import { sessionsList } from "./surfaces/web/sessions.ts";
+import { requireFolders } from "./core/accounts/folders.ts";
 import { startAnswer, watchPeer } from "./core/accounts/snapshot.ts";
 import { forgetServer, liveServer, recordServer } from "./core/machine/machine-state.ts";
 import { ASK_EVERY_MS } from "./core/accounts/providers.ts";
@@ -59,6 +61,7 @@ const start: Command = {
       console.log(`Would start the local API on ${address}.`);
       return;
     }
+    requireFolders();
     // One server per machine side: a second start leaves the running one alone.
     const running = await liveServer();
     if (running) {
@@ -89,7 +92,7 @@ const start: Command = {
 };
 
 // In the order the help lists them.
-const COMMANDS: Command[] = [install, update, settingsPull, logs, doctor, profileAdd, profileList, profileRemove, switchCommand, login, usage, start, host, newWorkspace, init, check, workspaces, untrack, sessions, sessionsRm, agentStart, agentWait, agentSend, agentStop, agentList, skills, skillsAdd, skillsRemove];
+const COMMANDS: Command[] = [install, update, settingsPull, logs, doctor, profileAdd, profileList, profileRemove, switchCommand, run, login, usage, start, host, newWorkspace, init, check, workspaces, untrack, sessions, sessionsRm, agentStart, agentWait, agentSend, agentStop, agentList, skills, skillsAdd, skillsRemove];
 
 function help() {
   const cmd = ({ name, usage, summary, more = [] }: Command) => {
@@ -115,7 +118,7 @@ ${title("Options")}
   ${bold("--wrap")}       (init) move a repository into <name>-workspace/ first
   ${bold("--default")}    (profile add) the profile the normal Desktop app opens, one per provider
   ${bold("--color")}      (profile add) the profile's color, #RRGGBB
-  ${bold("--provider")}   (profile add) claude (the default) or chatgpt; (switch, login, profile remove) which one, when a Claude and a ChatGPT profile share the name
+  ${bold("--provider")}   (profile add) claude (the default) or chatgpt; (switch, run, login, profile remove) which one, when a Claude and a ChatGPT profile share the name
   ${bold("--short")}      (usage) one line, for a prompt or a status line
   ${bold("--json")}       (usage, sessions, agent list) the data, for scripts
   ${bold("--all")}        (sessions, agent list) every project's; (login) every Claude or ChatGPT login due for renewal
@@ -126,7 +129,6 @@ ${title("Options")}
   ${bold("--port")}       (start) the server's port; 0 picks a free one
   ${bold("--here")}       (switch) only this side of the machine
   ${bold("--side")}       (logs) only that side: wsl or windows
-  ${bold("--save")}       (switch) keep the login in the slot as this profile's
   ${bold("--file")}       (agent start, agent send) read the text from a file; - is stdin
   ${bold("--read-only")}  (agent start) the agent reads and answers, and changes no file
   ${bold("--timeout")}    (agent wait) the seconds to wait
@@ -167,7 +169,7 @@ try {
   args = parseArgs<CliArgs>(process.argv.slice(2), {
     booleans: ["all", "default", "dry-run", "help", "here", "json", "no-pull", "read-only", "refresh", "running", "short", "spend", "version", "watch", "wrap", "yes"],
     lists: ["skills"],
-    values: ["agent", "color", "expect", "file", "from", "port", "provider", "save", "side", "timeout"],
+    values: ["agent", "color", "expect", "file", "from", "port", "provider", "side", "timeout"],
   });
 } catch (err) {
   fail(err as Error);

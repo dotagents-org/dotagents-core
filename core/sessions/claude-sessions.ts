@@ -1,7 +1,7 @@
 // Claude Code's sessions, for the sessions list and the delete: one transcript each, in
 // <config folder>/projects/<project>/<id>.jsonl, and the files Claude Code keeps beside it. Every
-// config folder is read: this side's ~/.claude and the other side's (core/machine/peer.ts), since a
-// profile's sessions live in the slot of the side that ran them. What depends on the other side
+// side's ~/.claude is read, this one's and the other's (core/machine/peer.ts): the accounts of a side
+// share their conversations there. What depends on the other side
 // (translating its paths, asking what it runs) comes in through the options, as in codex-sessions.ts.
 //
 // Running means: on this side, its sessions/<pid>.json names it while the process lives; on the
@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promptText } from "../../skills/archive/scripts/archive-session.ts";
 import { type ProcessProbe, defaultConfigDir, runningProcess } from "../claude-code.ts";
-import { type Peer, loadMachine } from "../machine/machine-state.ts";
+import { type Peer, claudeProfiles, loadMachine } from "../machine/machine-state.ts";
 import { report } from "../output/output.ts";
 import { state } from "../state.ts";
 import { HEAD_BYTES, clip, inside, parseLine } from "./jsonl.ts";
@@ -35,8 +35,13 @@ export function claudeDirs(side: (peer?: Peer) => string): ConfigDir[] {
   return dirs;
 }
 
+// This side's account folders share their conversations with ~/.claude, but each says what runs in it.
+const runningDirs = () => [...new Set([defaultConfigDir(), ...claudeProfiles().map((p) => p.configDir)])];
+
 // The sessions this side's Claude Code processes are running: session id -> process id.
-export function runningPids(configDir: string = defaultConfigDir(), running: ProcessProbe = runningProcess) {
+export const runningPids = (configDirs: string[] = runningDirs(), running: ProcessProbe = runningProcess) => new Map(configDirs.flatMap((dir) => [...pidsIn(dir, running)]));
+
+function pidsIn(configDir: string, running: ProcessProbe) {
   const ids = new Map<string, number>();
   let names: string[];
   try {
@@ -56,7 +61,7 @@ export function runningPids(configDir: string = defaultConfigDir(), running: Pro
 }
 
 // The sessions this side's Claude Code processes are running, by id.
-export const runningIds = (configDir: string = defaultConfigDir(), running: ProcessProbe = runningProcess) => new Set(runningPids(configDir, running).keys());
+export const runningIds = (configDirs?: string[], running?: ProcessProbe) => new Set(runningPids(configDirs, running).keys());
 
 // What the list needs from a transcript, without the full parse: only the lines that carry it are
 // read as JSON, so hundreds of long sessions list quickly.
@@ -143,7 +148,7 @@ function readNames(dir: string) {
 // What is running in a config folder: this side's processes are read at once; the other side is
 // asked once, and only when it has a session to ask about. known() is null when it can't say.
 function livenessOf(cd: ConfigDir, { running, peerRunning: askPeer }: ClaudeScanOptions) {
-  const pids = cd.peer ? null : runningPids(cd.dir, running);
+  const pids = cd.peer ? null : runningPids(cd.dir === defaultConfigDir() ? runningDirs() : [cd.dir], running);
   const live = pids && new Set(pids.keys());
   let asked = false;
   let peerLive: Set<string> | null = null;

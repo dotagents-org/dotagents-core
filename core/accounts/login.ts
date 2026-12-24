@@ -1,61 +1,79 @@
-// `login`: signing a profile in again, when its login runs out (every few weeks). What every
-// provider shares is here: finding the profile, the check that the account signed in is the
-// profile's, and keeping the new login in its vault. How the sign-in runs differs, so it is the
-// provider's own (core/accounts/providers.ts): Claude through this side's slot, putting the previous account
-// back after; Codex in a temporary folder of its own, never ~/.codex. --all takes each provider's due ones:
-// Claude's that run out within a week or were refused, ChatGPT's with no copy saved or refused.
+// `login`: signing a profile in, the first time or when its login runs out (every few weeks), the same
+// way for every provider: the agent's own sign-in runs in a temporary folder, only the user's, and
+// its login enters the profile's folder once it is known to be that profile's account. So a wrong choice
+// in the browser, or a sign-in left halfway, changes nothing. dotagents' lock is held only around the
+// write, never while the browser waits for the person.
 
-import { saveToVault, putInSlot, switchHere } from "./switch.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { type Profile, type ProviderId, findProfile, sideName } from "../machine/machine-state.ts";
 import { report, section } from "../output/output.ts";
-import { type Login, type Provider, type SignInContext, type SignInOptions, providerFor, providers } from "./providers.ts";
+import { state } from "../state.ts";
+import { requireFolders } from "./folders.ts";
+import { type Login, type PlaceOptions, type Provider, type SignIn, ownerOf, providerFor, providers } from "./providers.ts";
+import { withLoginLock } from "./vault.ts";
 
 // provider: which provider's profile of that name, needed when two providers' profiles share it.
-export type LoginOptions = SignInOptions & { name?: string; all?: boolean; provider?: ProviderId };
+// run and place: what the tests put in the place of the real agents.
+export type LoginOptions = { name?: string; all?: boolean; provider?: ProviderId; now?: Date; run?: Partial<Record<ProviderId, SignIn>>; place?: PlaceOptions };
 
-// The check that a login just signed in is the profile's account: not another profile's, and not
-// another account than the one already saved. Throws, after onMismatch, when it isn't.
-function accept(provider: Provider, p: Profile, fresh: Login, who: string, onMismatch?: (owner: Profile | null) => void) {
-  const known = provider.saved(p);
-  const owner = provider.ownerOf(fresh.id);
-  if ((known && known.id !== fresh.id) || (owner && owner.name !== p.name)) {
-    onMismatch?.(owner);
-    throw new Error(`Signed in as ${who}, not ${p.name}'s account; run it again and choose that account in the browser`);
+// A login just signed in has to be the profile's account: not another profile's, and not another
+// account than the one it has.
+function accept(provider: Provider, p: Profile, fresh: Login) {
+  const known = provider.login(p.configDir);
+  const owner = ownerOf(provider, fresh.id);
+  if ((known && known.id !== fresh.id) || (owner && owner.name !== p.name))
+    throw new Error(`Signed in as ${fresh.email || fresh.id}, not ${p.name}'s account; run it again and choose that account in the browser`);
+}
+
+async function signIn(provider: Provider, p: Profile, { run, place = {} }: LoginOptions) {
+  section(p.name);
+  const { command, prepare, none } = provider.signIn;
+  if (state.dryRun) return report("would update", p.configDir, `sign ${p.name} in with ${command}`);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "dotagents-login-"));
+  try {
+    fs.chmodSync(home, 0o700);
+    prepare?.(home);
+    const signed = (run?.[provider.id] ?? provider.signIn.run)(home);
+    if (!signed.ok) throw new Error(`${command} didn't finish (${signed.detail})`);
+    const fresh = provider.login(home);
+    if (!fresh) throw new Error(none);
+    await withLoginLock(() => {
+      accept(provider, p, fresh);
+      fs.mkdirSync(p.configDir, { recursive: true, mode: 0o700 });
+      provider.place(p.configDir, fresh, place);
+    });
+    report("updated", p.configDir, `${p.name}'s login`);
+    provider.afterSignIn?.(p.configDir, place);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
   }
 }
 
-export async function loginProfile({ name, all = false, provider: id, now = new Date(), ...options }: LoginOptions) {
+export async function loginProfile(options: LoginOptions) {
+  const { name, all = false, provider: id, now = new Date() } = options;
   if (!all && !name) throw new Error("Usage: dotagents login <profile>, or dotagents login --all");
   const profile = !all && name ? findProfile(name, id) : undefined;
   if (name && !all && !profile) throw new Error(`There is no profile named ${name}`);
-  // --all: each provider's due logins, Claude's first, each signed in its own way
-  const work = all
-    ? providers().flatMap((provider) => {
-        const due = provider.dueLogins?.(now) ?? [];
-        return due.length ? [{ provider, due }] : [];
-      })
-    : [{ provider: providerFor(profile!), due: providerFor(profile!).profiles().filter((p) => p.name === name) }];
-  if (!work.length) {
+  requireFolders();
+  if (profile) return signIn(providerFor(profile), profile, options);
+
+  // --all: each provider's due logins, Claude's first
+  const due = providers().flatMap((provider) => provider.dueLogins(now).map((p) => ({ provider, p })));
+  if (!due.length) {
     section("Logins");
     return report("ok", sideName(), "every login lasts more than a week, and none was refused");
   }
-  // One provider's failure (an unknown account in its slot, say) doesn't stop the others': it is told, and
-  // thrown at the end so the exit code says it
-  const failures: Error[] = [];
-  for (const { provider, due } of work) {
-    const ctx: SignInContext = {
-      accept: (p, fresh, who, onMismatch) => accept(provider, p, fresh, who, onMismatch),
-      save: (n, login) => saveToVault(provider, n, login),
-      put: (n, login) => putInSlot(provider, n, login, { codex: options.codex }),
-      switchHere: (n) => switchHere(provider, n, undefined)?.name ?? null,
-    };
+  // One failure doesn't stop the others: it is told, and thrown at the end so the exit code says it
+  const failures: string[] = [];
+  for (const { provider, p } of due) {
     try {
-      await provider.signIn(due, { now, ...options }, ctx);
+      await signIn(provider, p, options);
     } catch (err) {
-      if (!all || work.length === 1) throw err;
-      report("failed", provider.labels.account, (err as Error).message);
-      failures.push(err as Error);
+      report("failed", `${p.name}, ${provider.labels.account}`, (err as Error).message);
+      failures.push((err as Error).message);
     }
   }
-  if (failures.length) throw new Error(`${failures.length} provider${failures.length === 1 ? "" : "s"} could not sign in: ${failures.map((f) => f.message).join("; ")}`);
+  if (failures.length) throw new Error(`${failures.length} login${failures.length === 1 ? "" : "s"} could not be signed in: ${failures.join("; ")}`);
 }
