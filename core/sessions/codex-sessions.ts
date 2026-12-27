@@ -4,8 +4,8 @@
 // names its parent) belongs to its parent's conversation and isn't listed.
 //
 // Codex keeps no record of the processes running a conversation, as Claude Code's sessions/<pid>.json,
-// so a rollout written in the last RECENT_MS counts as running, on either side. A conversation is
-// deleted through Codex itself (`codex delete --force <id>`, which also deletes its subagents'),
+// so where the processes can't be seen, a rollout written in the last RECENT_MS counts as running.
+// A conversation is deleted through Codex itself (`codex delete --force <id>`, which also deletes its subagents'),
 // here or on the other side; that runs a command, so it goes through an adapter the tests replace.
 
 import { spawnSync } from "node:child_process";
@@ -20,7 +20,7 @@ import { pathOnlyEnv, peerAgentLine, runOnPeer } from "../machine/peer.ts";
 import { report } from "../output/output.ts";
 import { state } from "../state.ts";
 import { HEAD_BYTES, clip, inside, parseLine } from "./jsonl.ts";
-import { type Session, RECENT_MS } from "./session.ts";
+import { type Session, writtenRecently } from "./session.ts";
 import type { SessionSource } from "./session-source.ts";
 
 // A remote Codex folder carries both the peer and the origin used to revalidate it.
@@ -174,12 +174,13 @@ const physical = (file: string) => {
 };
 
 // Whether a Codex conversation is running: its rollout open in a process on this side, its own
-// conversation (CODEX_THREAD_ID, for a command run inside Codex), or written in the last RECENT_MS.
+// conversation (CODEX_THREAD_ID, for a command run inside Codex), or, with no processes to look at
+// (open null, or the other side), written in the last RECENT_MS.
 const rolloutOpen = (file: string, open: Set<string>) => open.has(file) || (open.size > 0 && open.has(physical(file)));
 
 export function codexRunning(s: Pick<Session, "id" | "file" | "mtime">, here: boolean, now = Date.now(), open: Set<string> | null = here ? openRollouts().open : null) {
-  const mine = process.env.CODEX_THREAD_ID === s.id;
-  return mine || (here && !!open && rolloutOpen(s.file, open)) || now - s.mtime < RECENT_MS;
+  if (process.env.CODEX_THREAD_ID === s.id) return true;
+  return here && open ? rolloutOpen(s.file, open) : writtenRecently(s, now);
 }
 
 // The rollouts of a conversation's subagents, and of theirs, in a Codex folder: each names its
@@ -286,7 +287,7 @@ function scanCodexSessions(dirs: CodexDir[], { under, now = Date.now(), fromPeer
         bytes: group.reduce((sum, g) => sum + g.st.size, 0),
         mtime: st.mtimeMs,
         accounts: info.accounts,
-        running: openIds.has(info.id) || codexRunning({ id: info.id, file, mtime: st.mtimeMs }, !dir.peer, now, null),
+        running: openIds.has(info.id) || codexRunning({ id: info.id, file, mtime: st.mtimeMs }, !dir.peer, now, processes?.complete ? processes.open : null),
         rolloutOpen: openIds.has(info.id),
         pid: null,
         // Told only where the processes can be seen (Linux, WSL: /proc), and on this side
@@ -339,7 +340,7 @@ export function deleteCodexSession(s: Session, evenRunning: boolean, codex: Code
     return false;
   }
   // The conversation this very command runs in is never one to delete, whatever else is known
-  if (process.env.CODEX_THREAD_ID === s.id || now.rolloutOpen || (now.checked && now.running)) {
+  if (process.env.CODEX_THREAD_ID === s.id || now.rolloutOpen || (now.checked && (now.running || writtenRecently(now)))) {
     report("skipped", s.file, "still running; close it first");
     return false;
   }
@@ -361,8 +362,8 @@ export const codexSource = ({ dirs, fromPeer, delete: del = codexDelete, probe }
   name: "Codex",
   list: ({ under, now }) => listCodexSessions(dirs(), { under, now, fromPeer }),
   delete: (s, evenRunning) => deleteCodexSession(s, evenRunning, del, probe),
-  // Told only where the processes can be seen (this side, on Linux and WSL)
-  unsure: (s) => !s.checked,
+  // Told only where the processes can be seen (this side, on Linux and WSL); one just written is kept too
+  unsure: (s) => !s.checked || writtenRecently(s),
   // One seen open is never deleted: only a person's word lets go one that can't be seen at all
   confirmable: (s) => !s.checked && !s.rolloutOpen,
   consequence: (askable) => (askable.length ? "Codex is not closed: codex delete may reach a conversation it still has open, so close it first" : ""),

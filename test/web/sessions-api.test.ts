@@ -93,7 +93,7 @@ test("GET /api/sessions lists a workspace's or every project's sessions, both ag
   assert.deepEqual(here.body.sessions.map((x: { id: string }) => x.id).sort(), [CLAUDE_OLD, CLAUDE_BUSY, CODEX].sort());
   const codex = here.body.sessions.find((x: { id: string }) => x.id === CODEX);
   assert.deepEqual([codex.agent, codex.title, codex.accounts, codex.running, codex.file], ["codex", "add the cart", [{ uuid: "user-hopper", label: "hopper" }], false, s.rollout]);
-  assert.equal(here.body.sessions.find((x: { id: string }) => x.id === CLAUDE_BUSY).running, true);
+  assert.equal(here.body.sessions.find((x: { id: string }) => x.id === CLAUDE_BUSY).running, false, "written a minute ago, but no process runs it");
   const all = await s.call("GET", "sessions?all=1");
   assert.equal(all.body.sessions.length, 4);
   // The same fields, in the same order, as the command prints
@@ -164,16 +164,16 @@ test("the archive and delete routes refuse bad bodies, unknown sessions and a mi
   assert.equal((await s.call("POST", "sessions/archive", [1])).status, 400);
 });
 
-test("POST /api/sessions/delete deletes a session, and refuses a running one with the reason `sessions rm` gives", async (t) => {
+test("POST /api/sessions/delete deletes a session, and refuses one just written with the reason `sessions rm` gives", async (t) => {
   const s = await setup(t);
   const gone = await s.call("POST", "sessions/delete", { id: CLAUDE_OLD, agent: "claude" });
   assert.deepEqual([gone.status, gone.body.ok], [200, true]);
   assert.equal(fs.existsSync(s.files.old), false);
   assert.equal(fs.existsSync(path.join(path.dirname(s.files.old), CLAUDE_OLD)), false, "what Claude Code keeps beside it goes too");
-  // Written a minute ago: running
+  // Written a minute ago: it may still be open
   const busy = await s.call("POST", "sessions/delete", { id: CLAUDE_BUSY, agent: "claude" });
   assert.equal(busy.status, 409);
-  assert.equal(busy.body.detail, "bbbbbbbb is still running; confirm in a terminal to delete it");
+  assert.equal(busy.body.detail, "bbbbbbbb may still be open; confirm in a terminal to delete it");
   assert.ok(fs.existsSync(s.files.busy));
   assert.deepEqual(s.deleted, []);
   const codex = await s.call("POST", "sessions/delete", { id: CODEX, agent: "codex" });
@@ -195,7 +195,7 @@ test("a Codex session written a minute ago is refused too, and Codex's delete is
   fs.utimesSync(s.rollout, new Date(), new Date());
   const res = await s.call("POST", "sessions/delete", { id: CODEX, agent: "codex" });
   assert.equal(res.status, 409);
-  assert.match(res.body.detail, /^019a0000 is still running; (close it first|confirm in a terminal to delete it)$/);
+  assert.match(res.body.detail, process.platform === "linux" ? /^019a0000 may still be open; close it first$/ : /^019a0000 is still running; confirm in a terminal to delete it$/);
   assert.deepEqual(s.deleted, []);
   assert.ok(fs.existsSync(s.rollout));
 });
