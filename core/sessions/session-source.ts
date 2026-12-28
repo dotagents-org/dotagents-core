@@ -9,8 +9,9 @@ export type SessionSource = {
   agent: Session["agent"];
   // How a row names it.
   name: string;
-  // Every session of this agent, in no particular order; under: only those started inside that folder.
-  list(scan: { under?: string; now: number }): Session[];
+  // Every session of this agent, in no particular order; under: only those started inside that folder;
+  // id: a source that can tell a session's file by its id reads only that one.
+  list(scan: { under?: string; id?: string; now: number }): Session[];
   // Deletes one through the agent; false when it was not deleted. Honors --dry-run.
   delete(s: Session, evenRunning: boolean): boolean;
   // Whether a session that does not show as running may still be open, since the agent's processes

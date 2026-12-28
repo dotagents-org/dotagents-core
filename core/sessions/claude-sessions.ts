@@ -117,7 +117,7 @@ function summary(file: string) {
 // but letters and digits written as "-".
 export const projectSlug = (dir: string) => path.resolve(dir).replace(/[^A-Za-z0-9]/g, "-");
 
-export type ClaudeScanOptions = { under?: string; now: number; running: ProcessProbe; peerRunning?: PeerRunning; fromPeer: (p: string, peer: Peer) => string | null };
+export type ClaudeScanOptions = { under?: string; id?: string; now: number; running: ProcessProbe; peerRunning?: PeerRunning; fromPeer: (p: string, peer: Peer) => string | null };
 
 // Every Claude Code session of the config folders, in no particular order.
 export function listClaudeSessions(dirs: ConfigDir[], options: ClaudeScanOptions): Session[] {
@@ -128,8 +128,9 @@ function listConfigDir(cd: ConfigDir, options: ClaudeScanOptions): Session[] {
   const liveness = livenessOf(cd, options);
   const projects = path.join(cd.dir, "projects");
   const sessions: Session[] = [];
+  const wanted = options.id && `${options.id}.jsonl`.toLowerCase();
   for (const slug of readNames(projects)) {
-    for (const name of readNames(path.join(projects, slug)).filter((n) => n.endsWith(".jsonl"))) {
+    for (const name of readNames(path.join(projects, slug)).filter((n) => (wanted ? n.toLowerCase() === wanted : n.endsWith(".jsonl")))) {
       const session = readSession(cd, path.join(projects, slug, name), slug, liveness, options);
       if (session) sessions.push(session);
     }
@@ -263,7 +264,7 @@ export type ClaudeSourceConfig = { dirs: () => ConfigDir[]; running: ProcessProb
 export const claudeSource = ({ dirs, running, peerRunning, fromPeer, stop = stopProcess }: ClaudeSourceConfig): SessionSource => ({
   agent: "claude",
   name: "Claude Code",
-  list: ({ under, now }) => listClaudeSessions(dirs(), { under, now, running, peerRunning, fromPeer }),
+  list: ({ under, id, now }) => listClaudeSessions(dirs(), { under, id, now, running, peerRunning, fromPeer }),
   delete: (s, evenRunning) => deleteClaudeSession(s, evenRunning, stop),
   // Its processes are asked of, here and (when its dotagents answers) on the other side, and a
   // session that can't be asked about falls back on the time. One just written is asked about too

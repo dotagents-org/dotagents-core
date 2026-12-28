@@ -195,9 +195,58 @@ test("a Codex session written a minute ago is refused too, and Codex's delete is
   fs.utimesSync(s.rollout, new Date(), new Date());
   const res = await s.call("POST", "sessions/delete", { id: CODEX, agent: "codex" });
   assert.equal(res.status, 409);
-  assert.match(res.body.detail, process.platform === "linux" ? /^019a0000 may still be open; close it first$/ : /^019a0000 is still running; confirm in a terminal to delete it$/);
+  assert.match(res.body.detail, process.platform === "linux" ? /^019a0000 may still be open; confirm in a terminal to delete it$/ : /^019a0000 is still running; confirm in a terminal to delete it$/);
   assert.deepEqual(s.deleted, []);
   assert.ok(fs.existsSync(s.rollout));
+});
+
+test("a confirmed deletion takes a session closed a moment ago, of either agent, and nothing of the others", async (t) => {
+  const s = await setup(t);
+  fs.utimesSync(s.rollout, new Date(), new Date());
+  const claude = await s.call("POST", "sessions/delete", { id: CLAUDE_BUSY, agent: "claude", confirmed: true });
+  assert.deepEqual([claude.status, claude.body.ok], [200, true], claude.body.detail);
+  assert.equal(fs.existsSync(s.files.busy), false);
+  assert.equal(fs.existsSync(path.join(s.project, CLAUDE_BUSY)), false);
+  assert.ok(fs.existsSync(s.files.old) && fs.existsSync(s.files.elsewhere), "the other conversations stay");
+  assert.deepEqual(s.deleted, []);
+  const codex = await s.call("POST", "sessions/delete", { id: CODEX, agent: "codex", confirmed: true });
+  assert.deepEqual([codex.status, codex.body.ok], [200, true], codex.body.detail);
+  assert.deepEqual(s.deleted, [CODEX]);
+  const listed = await s.call("GET", `sessions?under=${encodeURIComponent(s.ws)}`);
+  assert.ok(!listed.body.sessions.some((x: { id: string }) => x.id === CLAUDE_BUSY), "it is out of the next listing");
+});
+
+test("a session seen running is kept even when confirmed, and its process is left alone", async (t) => {
+  const s = await setup(t);
+  fs.mkdirSync(path.join(s.here.dir, "sessions"));
+  fs.writeFileSync(path.join(s.here.dir, "sessions", "100.json"), JSON.stringify({ pid: 100, sessionId: CLAUDE_OLD }));
+  s.options.list!.running = () => true;
+  s.options.delete!.stop = () => assert.fail("nothing is stopped");
+  const res = await s.call("POST", "sessions/delete", { id: CLAUDE_OLD, agent: "claude", confirmed: true });
+  assert.deepEqual([res.status, res.body.detail], [409, "aaaaaaaa is still running; close it first"]);
+  assert.ok(fs.existsSync(s.files.old));
+});
+
+test("only `confirmed: true` confirms a deletion", async (t) => {
+  const s = await setup(t);
+  for (const confirmed of ["true", 1, null, {}]) {
+    assert.equal((await s.call("POST", "sessions/delete", { id: CLAUDE_BUSY, agent: "claude", confirmed })).status, 400);
+  }
+  assert.equal((await s.call("POST", "sessions/delete", { id: CLAUDE_BUSY, agent: "claude", confirmed: false })).status, 409);
+  assert.ok(fs.existsSync(s.files.busy));
+});
+
+test("archive and delete read only the transcript they were asked for", async (t) => {
+  const s = await setup(t);
+  const read = fs.readFileSync;
+  const opened: string[] = [];
+  t.mock.method(fs, "readFileSync", ((file: fs.PathOrFileDescriptor, ...rest: []) => {
+    if (String(file).endsWith(".jsonl")) opened.push(path.basename(String(file), ".jsonl"));
+    return read(file, ...rest);
+  }) as typeof fs.readFileSync);
+  assert.equal((await s.call("POST", "sessions/archive", { id: CLAUDE_OLD.toUpperCase(), agent: "claude", under: s.ws })).status, 200);
+  assert.equal((await s.call("POST", "sessions/delete", { id: CLAUDE_OLD, agent: "claude" })).status, 200);
+  assert.deepEqual([...new Set(opened)], [CLAUDE_OLD]);
 });
 
 // The other side's Claude Code folder, as the list reaches it: a ConfigDir with a peer, whose
