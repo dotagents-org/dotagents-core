@@ -108,7 +108,7 @@ test("a title-only stub, with no folder recorded, is listed under the folder its
   assert.deepEqual(listSessions({ dirs: [s.here], under: path.join(s.root, "elsewhere") }), [], "not under another folder");
 });
 
-test("a session counts as running while its process lives on this side, or when written in the last minutes", (t) => {
+test("a session counts as running on this side only while its process lives, however recently it was written", (t) => {
   const s = setup(t);
   session(s.here, "live", lines(s.ws, "live"));
   session(s.here, "dead", lines(s.ws, "dead"));
@@ -118,7 +118,7 @@ test("a session counts as running while its process lives on this side, or when 
   fs.writeFileSync(path.join(s.here.dir, "sessions", "200.json"), JSON.stringify({ pid: 200, sessionId: "dead" }));
   const probe = (pid: number, start?: string) => pid === 100 && start === "7";
   const running = Object.fromEntries(listSessions({ dirs: [s.here], running: probe }).map((x) => [x.id, x.running]));
-  assert.deepEqual(running, { live: true, dead: false, fresh: true });
+  assert.deepEqual(running, { live: true, dead: false, fresh: false });
 });
 
 test("a session is deleted with everything Claude Code kept for it", (t) => {
@@ -153,6 +153,27 @@ test("a running session is never deleted, and a dry run touches nothing", (t) =>
   assert.ok(deleteSession(byId.old));
   state.dryRun = false;
   for (const target of sessionFiles(byId.old)) assert.ok(fs.existsSync(target), `${target} is kept`);
+});
+
+test("a session closed a moment ago isn't running, and is still asked about before it is deleted", (t) => {
+  const s = setup(t);
+  session(s.here, "closed", lines(s.ws, "closed"), { age: 1_000 });
+  fs.mkdirSync(path.join(s.here.dir, "sessions"));
+  fs.writeFileSync(path.join(s.here.dir, "sessions", "100.json"), JSON.stringify({ pid: 100, sessionId: "closed" }));
+  const of = (alive: boolean) => listSessions({ dirs: [s.here], running: () => alive })[0];
+  assert.equal(of(true).running, true);
+  const closed = of(false);
+  assert.equal(closed.running, false, "its process is gone, so it can be resumed at once");
+  assert.deepEqual(classifyForRm([closed]).askable, [closed]);
+  quiet();
+  assert.equal(deleteSession(closed), false);
+  assert.ok(fs.existsSync(closed.file));
+
+  const peer: ConfigDir = { side: "There", dir: path.join(s.root, "peer-claude"), peer: { name: "There", home: path.join(s.root, "peer"), nativeHome: "/home/me" } };
+  session(peer, "there", lines("/home/me/app", "there"), { age: 1_000 });
+  const there = (answer: Set<string> | null) => listSessions({ dirs: [peer], peerRunning: () => answer })[0].running;
+  assert.equal(there(null), true, "a side that can't say: the time does");
+  assert.equal(there(new Set()), false);
 });
 
 test("a running session, once confirmed, has its Claude Code ended and then its files deleted; a dry run ends nothing", (t) => {
@@ -324,8 +345,9 @@ test("Codex's conversations join the list, without subagents', named as Codex na
   assert.equal(all.find((s) => s.id === D)!.title, "something else", "the first message the user wrote, not the injected context");
   assert.deepEqual(listSessions({ dirs: [], codex, under: ws, now }).map((s) => s.id), [C]);
   assert.deepEqual(listSessions({ dirs: [], codex, agent: "claude", now }), [], "the other agent's files are not read");
-  // Written a minute ago: running
-  assert.equal(listSessions({ dirs: [], codex, now: old + 60_000 }).find((s) => s.id === C)!.running, true);
+  // Written a minute ago: running only where the processes can't be seen
+  const recent = listSessions({ dirs: [], codex, now: old + 60_000 }).find((s) => s.id === C)!;
+  assert.equal(recent.running, !recent.checked);
   const asked: string[] = [];
   const fake = (id: string) => (asked.push(id), true);
   // What a process listing says: nothing open here (known), or nothing to look at (unknown), on any system
@@ -456,6 +478,8 @@ test("a Codex conversation runs while a process here holds its rollout open, or 
   assert.equal(codexRunning(s, true, now, null), false, "no /proc to look at: only the time says");
   assert.equal(codexRunning(s, false, now, new Set([s.file])), false, "another side's processes can't be seen from here");
   assert.equal(codexRunning({ ...s, mtime: now - 60_000 }, false, now), true, "written a minute ago");
+  assert.equal(codexRunning({ ...s, mtime: now - 60_000 }, true, now, null), true);
+  assert.equal(codexRunning({ ...s, mtime: now - 60_000 }, true, now, new Set()), false, "written a minute ago, and closed since");
   const saved = process.env.CODEX_THREAD_ID;
   process.env.CODEX_THREAD_ID = s.id;
   try {
@@ -484,18 +508,18 @@ test("sessions rm --yes deletes the idle ones and keeps the running ones, saying
   const busy = "22222222-0000-0000-0000-000000000002";
   const idleFile = session(dir, idle, lines(s.ws, idle));
   const busyFile = session(dir, busy, lines(s.ws, busy), { age: 0 });
-  const codex = codexHome(s.root, s.ws); // written just now: running, and seen so from here
+  const codex = codexHome(s.root, s.ws); // written just now
   const res = spawnSync(process.execPath, [path.join(REPO, "cli.ts"), "sessions", "rm", "11111111", "22222222", codex.C, "--yes"], {
     encoding: "utf8",
     env: { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codex.home, DOTAGENTS_STATE_DIR: path.join(s.root, "state") },
   });
   const out = res.stdout + res.stderr;
   assert.ok(!fs.existsSync(idleFile), "the idle Claude Code session goes");
-  assert.ok(fs.existsSync(busyFile) && fs.existsSync(codex.main), "a running one stays, with or without --yes");
-  assert.match(out, /22222222 is still running; confirm in a terminal to delete it/);
-  // Where the processes can be seen (Linux: /proc), one seen open is never offered, even in a terminal;
+  assert.ok(fs.existsSync(busyFile) && fs.existsSync(codex.main), "one just written stays, with or without --yes");
+  assert.match(out, /22222222 may still be open; confirm in a terminal to delete it/);
+  // Where the processes can be seen (Linux: /proc), one just written is never offered, even in a terminal;
   // elsewhere whether Codex has it open is unknown, so only a person's confirmation would let it go
-  if (process.platform === "linux") assert.match(out, /019a0000 is still running; close it first/, "a Codex conversation seen open is never offered, even in a terminal");
+  if (process.platform === "linux") assert.match(out, /019a0000 may still be open; close it first/, "a Codex conversation just written is never offered, even in a terminal");
   else assert.match(out, /019a0000 is still running; confirm in a terminal to delete it/);
 });
 

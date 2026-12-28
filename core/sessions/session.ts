@@ -4,6 +4,10 @@
 
 export const RECENT_MS = 10 * 60_000;
 
+// Whether its file changed in the last RECENT_MS. It says a session runs only where the processes can't
+// be asked; where they can, it only holds back a deletion.
+export const writtenRecently = (s: Pick<Session, "mtime">, now = Date.now()) => now - s.mtime < RECENT_MS;
+
 export type Session = {
   id: string;
   // Whose conversation: Claude Code's transcript, or Codex's rollout (core/sessions/codex-sessions.ts).
