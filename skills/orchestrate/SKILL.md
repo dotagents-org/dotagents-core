@@ -29,7 +29,7 @@ dotagents agent list
 
 ## The task
 
-The agent knows nothing of your conversation. Write what to do, the files to read, the constraints the user gave, what done means (a command that passes, when there is one) and what to answer: a short summary, what changed, and what it couldn't decide.
+The agent knows nothing of your conversation. Write what to do, the files to read, the constraints the user gave, what done means (a command that passes, when there is one) and what to answer: a short summary, what changed, and what it couldn't decide. `wait` prints only its last message: ask for the whole answer there.
 
 One agent writes in a folder at a time: while it changes files, you don't. Pushing, merging and anything on GitHub stays with you and the user.
 
