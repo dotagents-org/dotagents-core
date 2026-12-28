@@ -8,12 +8,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { configRoot, writeGenerated } from "../../common.ts";
+import { configRoot, samePath, writeGenerated } from "../../common.ts";
+import { loadProfiles, providerOf } from "../../machine/machine-state.ts";
 import { renderInstructions } from "../../machine/global.ts";
 import { checkItem, checkWarn, displayPath, section } from "../../output/output.ts";
 
-// Codex's own folder: CODEX_HOME, or ~/.codex.
-export const codexHome = () => process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+// Codex's own folder: CODEX_HOME, or ~/.codex. In a session of another account CODEX_HOME is that
+// account's folder, <this one>-<name>, so the name comes off.
+export function codexHome() {
+  const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+  const account = loadProfiles().find((p) => providerOf(p) === "chatgpt" && samePath(p.configDir, home) && home.endsWith(`-${p.name}`));
+  return account ? home.slice(0, -account.name.length - 1) : home;
+}
 
 // The files dotagents writes in a Codex home folder. Codex reads AGENTS.override.md instead of
 // AGENTS.md when the first has text, so dotagents never writes it, only warns about it.
@@ -43,17 +49,22 @@ function codexInstructions(repo: string) {
 // Applies the configuration to Codex, when it is installed here: AGENTS.md (an older one dotagents
 // generated is replaced, any other is backed up first). config.toml stays out: Codex writes to it
 // itself.
-export function installCodex(repo: string, { onPath = codexOnPath }: { onPath?: OnPath } = {}) {
+export function installCodex(repo: string, home = codexHome(), { onPath = codexOnPath }: { onPath?: OnPath } = {}) {
   if (!installed(onPath)) return;
   section("Codex configuration");
-  writeGenerated(codexFiles(codexHome()).instructions, codexInstructions(repo), { onForeign: "backup" });
+  writeGenerated(codexFiles(home).instructions, codexInstructions(repo), { onForeign: "backup" });
 }
 
 // The checklist of that configuration: the instructions current, and nothing shadowing them.
 export function verifyCodexConfig(repo: string, { onPath = codexOnPath }: { onPath?: OnPath } = {}) {
   if (!installed(onPath)) return;
   section("Codex configuration");
-  const files = codexFiles(codexHome());
+  const homes = [codexHome(), ...loadProfiles().filter((p) => providerOf(p) === "chatgpt").map((p) => p.configDir)];
+  for (const home of new Set(homes)) verifyHome(repo, home);
+}
+
+function verifyHome(repo: string, home: string) {
+  const files = codexFiles(home);
   let current: string | null = null;
   try {
     current = fs.readFileSync(files.instructions, "utf8").replace(/\r\n/g, "\n");

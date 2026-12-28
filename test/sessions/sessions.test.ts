@@ -292,10 +292,10 @@ test("in the terminal, a session's account is painted in its profile's color", (
   const dir: ConfigDir = { side: "Here", dir: path.join(home, ".claude") };
   session(dir, "11111111-0000-0000-0000-000000000001", [...lines(s.ws, "11111111-0000-0000-0000-000000000001"), { type: "session-owner", accountUuid: A }]);
   session(dir, "22222222-0000-0000-0000-000000000002", lines(s.root, "22222222-0000-0000-0000-000000000002"));
-  fs.mkdirSync(path.join(stateDir, "vault", "work"), { recursive: true });
+  fs.mkdirSync(stateDir, { recursive: true });
   fs.writeFileSync(path.join(stateDir, "profiles.json"), JSON.stringify({ version: 1, profiles: [{ name: "work", configDir: dir.dir, color: "#D77655" }] }));
-  fs.writeFileSync(path.join(stateDir, "vault", "work", "account.json"), JSON.stringify({ accountUuid: A, emailAddress: "w@example.com" }));
-  fs.writeFileSync(path.join(stateDir, "vault", "work", "credentials.json"), "{}");
+  fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: A, emailAddress: "w@example.com" } }));
+  fs.writeFileSync(path.join(dir.dir, ".credentials.json"), "{}");
   const res = spawnSync(process.execPath, [path.join(REPO, "cli.ts"), "sessions", "--all"], {
     encoding: "utf8",
     env: { ...process.env, HOME: home, USERPROFILE: home, DOTAGENTS_STATE_DIR: stateDir, FORCE_COLOR: "3", DOTAGENTS_THEME: "dark" },

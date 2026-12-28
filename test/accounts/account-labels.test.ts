@@ -1,4 +1,4 @@
-// How the sessions lists name and paint each account, from the profiles' saved logins on a
+// How the sessions lists name and paint each account, from the profiles' logins on a
 // temporary home folder. Fake logins only.
 
 import assert from "node:assert/strict";
@@ -26,51 +26,38 @@ function machine(t: TestContext) {
 }
 
 const write = (file: string, text: string) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, text));
-const vault = (home: string, name: string, file: string, text: string) => write(path.join(home, "state", "vault", name, file), text);
 
-// A Claude profile's saved login: the vault's credentials.json and account.json.
+// A Claude profile's login: the .credentials.json of its folder and the account in its state file.
 const claudeLogin = (home: string, name: string, uuid: string, email?: string) => {
-  vault(home, name, "credentials.json", "{}");
-  vault(home, name, "account.json", JSON.stringify({ accountUuid: uuid, ...(email ? { emailAddress: email } : {}) }));
+  const dir = path.join(home, name === "work" ? ".claude" : `.claude-${name}`);
+  write(path.join(dir, ".credentials.json"), "{}");
+  write(name === "work" ? `${dir}.json` : path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: uuid, ...(email ? { emailAddress: email } : {}) } }));
 };
 
-// A Codex profile's saved login: the vault's auth.json, with the user and email in its id_token.
+// A Codex profile's login: its auth.json, with the user and email in its id_token.
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
-const codexLogin = (home: string, name: string, user: string, email: string) => {
+const codexLogin = (home: string, user: string, email: string) => {
   const idToken = `${b64({ alg: "none" })}.${b64({ email, "https://api.openai.com/auth": { chatgpt_user_id: user } })}.sig`;
-  vault(home, `${name}.chatgpt`, "auth.json", JSON.stringify({ tokens: { id_token: idToken, refresh_token: "rt" } }));
+  write(path.join(home, ".codex", "auth.json"), JSON.stringify({ tokens: { id_token: idToken, refresh_token: "rt" } }));
 };
 
 function profiles(home: string) {
   saveProfile({ name: "work", configDir: path.join(home, ".claude"), color: "#D77655", default: true });
   saveProfile({ name: "personal", configDir: path.join(home, ".claude-personal"), color: "#376B80" });
   saveProfile({ name: "hopper", configDir: path.join(home, ".codex"), color: "#7B61A8", provider: "chatgpt" });
-  saveProfile({ name: "empty", configDir: path.join(home, ".codex"), color: "#B8862B", provider: "chatgpt" });
+  saveProfile({ name: "empty", configDir: path.join(home, ".codex-empty"), color: "#B8862B", provider: "chatgpt" });
 }
 
-test("an account is named by its profile and email, and the slot's own login by its email", (t) => {
+test("an account is named by its profile and email, and painted in its color", (t) => {
   const home = machine(t);
   profiles(home);
   claudeLogin(home, "work", "acc-work", "work@example.com");
   claudeLogin(home, "personal", "acc-personal");
-  codexLogin(home, "hopper", "user-hopper", "hopper@example.com");
-  // The slot holds an account no profile saved, and (second) the same one as the work profile
-  write(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-stranger", emailAddress: "stranger@example.com" } }));
+  codexLogin(home, "user-hopper", "hopper@example.com");
   assert.deepEqual(Object.fromEntries(accountLabels()), {
     "acc-work": "work (work@example.com)",
     "acc-personal": "personal",
-    "acc-stranger": "stranger@example.com",
     "user-hopper": "hopper (hopper@example.com)",
   });
-  write(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-work", emailAddress: "other@example.com" } }));
-  assert.equal(accountLabels().get("acc-work"), "work (work@example.com)", "the profile's name wins over the slot's email");
-});
-
-test("an account is painted with its profile's color, and one no profile saved has none", (t) => {
-  const home = machine(t);
-  profiles(home);
-  claudeLogin(home, "work", "acc-work", "work@example.com");
-  codexLogin(home, "hopper", "user-hopper", "hopper@example.com");
-  write(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "acc-stranger", emailAddress: "stranger@example.com" } }));
-  assert.deepEqual(Object.fromEntries(accountColors()), { "acc-work": "#D77655", "user-hopper": "#7B61A8" });
+  assert.deepEqual(Object.fromEntries(accountColors()), { "acc-work": "#D77655", "acc-personal": "#376B80", "user-hopper": "#7B61A8" });
 });

@@ -8,6 +8,7 @@ import { refreshUsage } from "../../../core/accounts/usage-refresh.ts";
 import { type Line, type ProfileUsage, shortLines, usageLines } from "../../../core/accounts/usage.ts";
 import { badge, colorLevel } from "../../../core/output/theme.ts";
 import { type Ratio, type WindowSpend, spendReport } from "../../../core/accounts/spend.ts";
+import { requireFolders } from "../../../core/accounts/folders.ts";
 import { activeProfiles, providerFor } from "../../../core/accounts/providers.ts";
 import { displayPath } from "../../../core/output/output.ts";
 import { keyOf, providerOf } from "../../../core/machine/machine-state.ts";
@@ -92,6 +93,7 @@ export const usage: Command = {
   group: "Profiles",
   async run({ args }) {
     if (args.watch) throw new Error("usage --watch was removed with the full-screen view; run usage --refresh, or usage again");
+    requireFolders();
     if (args.refresh) {
       // Its lines would mix into the JSON or the short line: kept, and only failures shown.
       const events = await captureAsync(() => refreshUsage({ force: true }));

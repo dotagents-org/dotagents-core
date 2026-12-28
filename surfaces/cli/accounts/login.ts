@@ -9,8 +9,8 @@ import type { Command } from "../shared.ts";
 export const login: Command = {
   name: "login",
   usage: "<profile> [--provider claude|chatgpt] | --all",
-  summary: "sign a profile in again on this side and keep the new login in its vault",
-  more: ["a Claude profile: claude auth login in the slot, then the previous one put back;", "a ChatGPT profile: codex login in a folder of its own, never ~/.codex;", "--all: every Claude profile whose login runs out within a week, and every ChatGPT one refused or not saved;", "--provider: which provider's profile, when a Claude and a ChatGPT profile share the name;", "each side signs in on its own: run it on the other side too"],
+  summary: "sign a profile in on this side, into its own folder",
+  more: ["runs claude auth login or codex login in a temporary folder, and keeps the login when it is that account's;", "--all: every Claude profile whose login runs out within a week, and every profile refused or not signed in;", "--provider: which provider's profile, when a Claude and a ChatGPT profile share the name;", "each side signs in on its own: run it on the other side too"],
   group: "Profiles",
   async run({ args, positional }) {
     header("login", args.all ? "--all" : (positional[0] ?? ""));

@@ -3,34 +3,27 @@
 // `account/rateLimits/read`. dotagents never calls chatgpt.com, and no token, client id or
 // User-Agent of ours goes on the wire: Codex does the call, with its own login.
 //
-// Whose folder Codex reads: the profile in this side's slot uses the real CODEX_HOME, as it is
-// (Codex renews that login itself, and dotagents never copies it anywhere). Any other profile uses
-// a temporary CODEX_HOME holding a copy of its vault auth.json, one at a time under dotagents' login
-// lock; if Codex renewed the copy (the refresh token is single-use) and it is still the same
-// ChatGPT user, the new copy goes back to the vault, even when the call failed, so the renewal
-// is never lost.
+// Codex reads each profile's own folder, as it is, and renews the login there itself.
 //
 // What comes back is kept in <state>/usage/<profile>.json, next to Claude's (core/accounts/providers/claude-usage.ts), in this
 // shape: version 1; provider "chatgpt"; fetchedAtMs, user (the ChatGPT user the numbers are about),
 // plan (Codex's planType, "team"), windows [{ kind: "session" | "week", pct, resetsAt (ms or
 // null) }]; and the last attempt: askedAtMs, failures, retryAtMs, error, and refused, the mark
-// (codexLoginMark in core/accounts/providers/codex.ts) of the login OpenAI last refused: the slot's auth.json for
-// the slot's profile, the vault's for the others. A good answer clears error and refused.
+// (codexLoginMark in core/accounts/providers/codex-store.ts) of the login OpenAI last refused. A good
+// answer clears error and refused.
 //
 // The app-server is started through a SpawnAppServer; the tests pass a fake one.
 
 import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { type Peer, type Profile, peerPath, peerProfiles, peerStateDir, profileArg, sideName, sidePeer } from "../../machine/machine-state.ts";
+import { type Peer, type Profile, peerPath, peerProfiles, peerStateDir, profileArg, sidePeer } from "../../machine/machine-state.ts";
 import type { PeerView } from "../snapshot.ts";
-import { codexAccount, codexKey, codexLoginMark, codexProfiles, codexSlotProfile, readLogin, slotFile, vaultFile, vaultLogin } from "./codex-store.ts";
+import { codexKey, codexLoginMark, codexProfiles, loginIn } from "./codex-store.ts";
 import type { Asked } from "../providers.ts";
 import { maskUsageError, readRecord } from "../usage-record.ts";
 import { type ProfileUsage, STALE_MS, type UsageWindow, usageWindow } from "../usage.ts";
-import { writePrivate } from "../vault.ts";
 import { recordHistory } from "../usage-history.ts";
 
 export type SpawnAppServer = (home: string) => ChildProcessWithoutNullStreams;
@@ -183,46 +176,19 @@ export async function askCodex(
   p: Profile,
   { spawnIt = spawnAppServer, now = Date.now, timeoutMs = ASK_TIMEOUT_MS }: { spawnIt?: SpawnAppServer; now?: () => number; timeoutMs?: number } = {}
 ): Promise<Asked> {
-  const inSlot = codexSlotProfile()?.name === p.name;
-  const login = inSlot ? readLogin(slotFile()) : vaultLogin(p.name);
-  if (!login) return { ok: false, error: "no login saved for it" };
+  const login = loginIn(p.configDir);
+  if (!login) return { ok: false, error: "not signed in" };
 
   let result: unknown;
-  let mark: string | null = null;
   let failure: unknown = null;
   try {
-    if (inSlot) {
-      try {
-        result = await askRateLimits(spawnIt, path.dirname(slotFile()), timeoutMs);
-      } catch (err) {
-        failure = err;
-      }
-      const after = readLogin(slotFile());
-      if (after?.id !== login.id) return { ok: false, error: "the Codex slot changed accounts while reading usage; try again", discard: true };
-      mark = codexLoginMark(after.text);
-    } else {
-        const home = fs.mkdtempSync(path.join(os.tmpdir(), "dotagents-codex-usage-"));
-        try {
-          fs.chmodSync(home, 0o700);
-          // A file, never the system keyring, so the copy is the login Codex reads.
-          fs.writeFileSync(path.join(home, "config.toml"), 'cli_auth_credentials_store = "file"\n', { mode: 0o600 });
-          fs.writeFileSync(path.join(home, "auth.json"), login.text, { mode: 0o600 });
-          try {
-            result = await askRateLimits(spawnIt, home, timeoutMs);
-          } catch (err) {
-            failure = err;
-          }
-          // Codex renews with a single-use refresh token: the vault keeps the renewed copy.
-          const after = readLogin(path.join(home, "auth.json"));
-          if (after && after.text !== login.text && after.id === login.id) writePrivate(vaultFile(p.name), after.text);
-        } finally {
-          fs.rmSync(home, { recursive: true, force: true });
-        }
-      mark = codexLoginMark(vaultLogin(p.name)?.text ?? "");
-    }
+    result = await askRateLimits(spawnIt, p.configDir, timeoutMs);
   } catch (err) {
     failure = err;
   }
+  const after = loginIn(p.configDir);
+  if (after?.id !== login.id) return { ok: false, error: `${p.name} changed accounts while reading its usage; try again`, discard: true };
+  const mark = codexLoginMark(after.text);
 
   if (failure) {
     const { error, refused } = describe(failure, p.name);
@@ -267,14 +233,14 @@ export function readCodexUsage(now = new Date(), view?: PeerView): ProfileUsage[
   const remote = peer && !(view && !view.up(peer)) ? peerProfiles(peer) : null;
   const there = remote && "profiles" in remote ? remote.profiles.filter((p) => p.provider === "chatgpt") : [];
   return codexProfiles().map((p) => {
-    const account = codexAccount(p);
+    const account = loginIn(p.configDir);
     // The plan the live usage recorded, else the one the saved login says.
     const base = { name: p.name, color: p.color, provider: "chatgpt" as const, fetchedAt: null, windows: [], ...(p.default ? { default: true } : {}), ...(account?.plan ? { plan: account.plan } : {}) };
     if (!account) return { ...base, state: "not-signed-in" };
-    let live = codexLiveUsage(p.name, account.user, now);
+    let live = codexLiveUsage(p.name, account.id, now);
     let from: string | undefined;
     for (const other of there) {
-      const twin = codexLiveUsage(other.name, account.user, now, peerStateDir(peer!));
+      const twin = codexLiveUsage(other.name, account.id, now, peerStateDir(peer!));
       if (twin.fetchedAt && !(live.fetchedAt && live.fetchedAt >= twin.fetchedAt)) [live, from] = [{ ...twin, error: live.error }, peer!.name];
     }
     const error = live.error ? { error: live.error } : {};
@@ -292,7 +258,9 @@ export function readCodexUsage(now = new Date(), view?: PeerView): ProfileUsage[
 export function peerCodexFolders(peer: Peer): { visible: string; native: string } | { error: string } {
   const remote = peerProfiles(peer);
   if ("error" in remote) return remote;
-  const configured = remote.profiles.find((p) => p.provider === "chatgpt");
+  const codex = remote.profiles.filter((p) => p.provider === "chatgpt");
+  // The one the others share their conversations with, not an account's own
+  const configured = codex.find((p) => !p.configDir.endsWith(`-${p.name}`)) ?? codex[0];
   if (!configured) {
     const native = `${peer.nativeHome.replace(/[\\/]+$/, "")}${/^[a-z]:/i.test(peer.nativeHome) ? "\\" : "/"}.codex`;
     return { visible: path.join(peer.home, ".codex"), native };
@@ -300,25 +268,4 @@ export function peerCodexFolders(peer: Peer): { visible: string; native: string 
   const home = peerPath(configured.configDir, peer);
   if (!home || !fs.existsSync(home)) return { error: `can't reach the configured CODEX_HOME (${configured.configDir})` };
   return { visible: home, native: configured.configDir };
-}
-
-// Which Codex profile is in each side's slot. The other side's slot is told apart by the ChatGPT
-// user in its auth.json, matched against this side's vault (the same account on both sides); only
-// while that side is up. Its slot is the folder its ChatGPT profiles use (its CODEX_HOME when they
-// were added), else its ~/.codex.
-export function readCodexSlots(view?: PeerView): Record<string, string> {
-  const slots: Record<string, string> = {};
-  const here = codexSlotProfile()?.name;
-  if (here) slots[sideName()] = here;
-  const peer = sidePeer();
-  if (!peer || (view && !view.up(peer))) return slots;
-  const folders = peerCodexFolders(peer);
-  if ("error" in folders) {
-    view?.warn?.(`can't read Codex on ${peer.name}: ${folders.error}`);
-    return slots;
-  }
-  const user = readLogin(path.join(folders.visible, "auth.json"))?.id;
-  const there = user ? codexProfiles().find((p) => codexAccount(p)?.user === user)?.name : undefined;
-  if (there) slots[peer.name] = there;
-  return slots;
 }

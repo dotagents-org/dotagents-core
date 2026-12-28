@@ -116,36 +116,34 @@ test("the profiles file is written and read in the documented format", (t) => {
   const dir = tempStateDir(t);
   quiet();
   saveProfile({ name: "work", configDir: "/home/me/.claude", color: "#D77655", default: true });
-  saveProfile({ name: "personal", configDir: "/home/me/.claude", color: "#376B80" });
+  saveProfile({ name: "personal", configDir: "/home/me/.claude-personal", color: "#376B80" });
   const written = {
-    version: 1,
+    version: 4,
     profiles: [
       { name: "work", configDir: "/home/me/.claude", color: "#D77655", default: true },
-      { name: "personal", configDir: "/home/me/.claude", color: "#376B80" },
+      { name: "personal", configDir: "/home/me/.claude-personal", color: "#376B80" },
     ],
   };
   assert.equal(fs.readFileSync(profilesFile(), "utf8"), `${JSON.stringify(written, null, 2)}\n`);
   // Another tool's file: fields it adds are ignored, and a newer format is refused.
   fs.writeFileSync(path.join(dir, "profiles.json"), JSON.stringify({ version: 1, profiles: [{ name: "work", configDir: "/home/me/.claude", color: "#D77655", avatar: "hexagon" }] }));
   assert.deepEqual(loadProfiles().map((p) => [p.name, p.configDir, p.color, Boolean(p.default)]), [["work", "/home/me/.claude", "#D77655", false]]);
-  fs.writeFileSync(path.join(dir, "profiles.json"), JSON.stringify({ version: 4, profiles: [] }));
+  fs.writeFileSync(path.join(dir, "profiles.json"), JSON.stringify({ version: 5, profiles: [] }));
   assert.throws(() => loadProfiles(), /newer dotagents/);
 });
 
-test("a ChatGPT profile raises the profiles file to version 3, and the Claude parts don't see it", (t) => {
+test("the profiles file is at version 4 whatever it holds, and the Claude parts don't see a ChatGPT profile", (t) => {
   tempStateDir(t);
   quiet();
   saveProfile({ name: "work", configDir: "/home/me/.claude", color: "#D77655", provider: "claude" });
-  assert.equal(JSON.parse(fs.readFileSync(profilesFile(), "utf8")).version, 1);
   assert.equal("provider" in loadProfiles()[0], false);
   saveProfile({ name: "codex-work", configDir: "/home/me/.codex", color: "#7B61A8", provider: "chatgpt" });
   const file = JSON.parse(fs.readFileSync(profilesFile(), "utf8"));
-  assert.equal(file.version, 3);
+  assert.equal(file.version, 4);
   assert.deepEqual(file.profiles[1], { name: "codex-work", configDir: "/home/me/.codex", color: "#7B61A8", provider: "chatgpt" });
   assert.deepEqual(claudeProfiles().map((p) => p.name), ["work"]);
   assert.deepEqual(loadProfiles().map(providerOf), ["claude", "chatgpt"]);
   removeProfile("codex-work", "chatgpt");
-  assert.equal(JSON.parse(fs.readFileSync(profilesFile(), "utf8")).version, 1);
 });
 
 test("a profiles file with a bad entry stops the command", (t) => {

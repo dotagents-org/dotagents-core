@@ -1,6 +1,5 @@
-// Where a Codex profile's login is, and whose it is: the slot, <CODEX_HOME>/auth.json, and the
-// vault's copy, <state>/vault/<profile>.chatgpt/auth.json. The file is read only to tell whose login it is,
-// and never printed.
+// A Codex profile's login, and whose it is: the auth.json of its CODEX_HOME, where Codex itself keeps and
+// renews it. The file is read only to tell whose login it is, and never printed.
 
 import { hashMark } from "../usage-record.ts";
 
@@ -9,9 +8,8 @@ import path from "node:path";
 import type { Login } from "../providers.ts";
 import { type Profile, loadProfiles, profileKey, providerOf } from "../../machine/machine-state.ts";
 import { vaultDir } from "../vault.ts";
-import { codexHome } from "./codex-config.ts";
 
-export const slotFile = () => path.join(codexHome(), "auth.json");
+export const loginFile = (home: string) => path.join(home, "auth.json");
 // A ChatGPT profile's files are kept under <name>.chatgpt (profileKey), apart from a Claude
 // profile's of the same name.
 export const codexKey = (name: string) => profileKey(name, "chatgpt");
@@ -61,18 +59,6 @@ export function codexLoginMark(text: string): string | null {
 }
 
 export const codexProfiles = () => loadProfiles().filter((p) => providerOf(p) === "chatgpt");
-export const slotLogin = () => readLogin(slotFile());
+export const loginIn = (home: string) => readLogin(loginFile(home));
+// The one earlier versions kept in the vault, until install moves it to its folder.
 export const vaultLogin = (name: string) => readLogin(vaultFile(name));
-export const ownerOf = (user: string) => codexProfiles().find((p) => vaultLogin(p.name)?.id === user) ?? null;
-
-// The Codex profile whose account is in this side's slot, or null.
-export function codexSlotProfile(): Profile | null {
-  const slot = slotLogin();
-  return slot ? ownerOf(slot.id) : null;
-}
-
-// The account of a profile's saved login, or null.
-export function codexAccount(p: Profile) {
-  const saved = vaultLogin(p.name);
-  return saved ? { user: saved.id, email: saved.email, plan: saved.plan } : null;
-}

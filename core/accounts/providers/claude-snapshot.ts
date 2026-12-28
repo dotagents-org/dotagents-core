@@ -6,12 +6,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { type Activity, sessionActivity } from "../../claude-code.ts";
-import { PALETTE, type Peer, peerPath, peerStateDir, type Profile, sideName, sidePeer } from "../../machine/machine-state.ts";
+import { type Activity, sessionActivity, signedIn } from "../../claude-code.ts";
+import { PALETTE, type Peer, peerPath, peerProfiles, peerStateDir, type Profile, providerOf, sidePeer } from "../../machine/machine-state.ts";
 import type { PeerView } from "../snapshot.ts";
 import { type ProfileUsage, STALE_MS, normalize, profileUsage } from "../usage.ts";
 import { liveUsage, sideProfiles } from "./claude-usage.ts";
-import { liveLogin, profilePlan, slotProfile } from "./claude-store.ts";
+import { profilePlan } from "./claude-store.ts";
 
 // The live record joined to what the cache gave: it wins when it is about the profile's account
 // (accountUuid) and newer. Its last error comes along either way.
@@ -24,80 +24,76 @@ function withLive(mine: ProfileUsage, live: ReturnType<typeof liveUsage>, accoun
   return { ...withError, accountUuid, state: stale ? "stale" : "ok", fetchedAt: usage.fetchedAt, windows: usage.windows, source: "live" };
 }
 
-// A profile of this side: its folder's cache, set aside when it belongs to another account than the
-// profile's login (in the switch in place the slot holds whichever account was switched to), then
-// the live record and the running sessions.
+// A profile of this side: its folder's cache, then the live record, the plan and the running sessions.
 function localUsage(p: Profile, now: Date): ProfileUsage {
   let mine = profileUsage(p, now);
-  const login = liveLogin(p);
-  if (login && mine.accountUuid && mine.accountUuid !== login.accountUuid)
-    mine = { ...mine, accountUuid: login.accountUuid, state: "other-account", fetchedAt: null, windows: [] };
-  mine = withLive(mine, liveUsage(p.name), login?.accountUuid ?? mine.accountUuid, now);
-  if (mine.state === "not-signed-in" && login && !hasNumbers(mine)) mine = { ...mine, accountUuid: login.accountUuid, state: "no-data" };
+  mine = withLive(mine, liveUsage(p.name), mine.accountUuid, now);
   const { plan, seat } = profilePlan(p);
   if (plan) mine = { ...mine, plan };
   if (seat) mine = { ...mine, seat };
-  return login?.configDir ? { ...mine, activity: sessionActivity(login.configDir) } : mine;
+  return mine.state === "not-signed-in" ? mine : { ...mine, activity: sessionActivity(p.configDir) };
+}
+
+// The Claude profiles of the other side; only its default folder when dotagents isn't there yet.
+function peerClaude(peer: Peer): Profile[] {
+  const remote = peerProfiles(peer);
+  const claude = "profiles" in remote ? remote.profiles.filter((p) => providerOf(p) === "claude") : [];
+  return claude.length ? claude : [{ name: "claude", color: PALETTE[0], default: true, configDir: path.join(peer.nativeHome, ".claude") }];
 }
 
 // The other side's profiles, as this side reaches their folders; nothing when they can't be read.
 function peerUsage(peer: Peer, now: Date): ProfileUsage[] {
-  let profiles: Profile[] = [{ name: "claude", color: PALETTE[0], default: true, configDir: path.join(peer.nativeHome, ".claude") }];
-  try {
-    const data = JSON.parse(fs.readFileSync(path.join(peerStateDir(peer), "profiles.json"), "utf8"));
-    const claude = Array.isArray(data?.profiles) ? data.profiles.filter((p: Profile) => (p?.provider ?? "claude") === "claude") : [];
-    if (claude.length) profiles = claude;
-  } catch {
-    // No dotagents there yet, or nothing to read: only its default folder.
-  }
-  return profiles.flatMap((p) => {
-    const local = typeof p?.configDir === "string" ? peerPath(p.configDir, peer) : null;
+  return peerClaude(peer).flatMap((p) => {
+    const local = peerPath(p.configDir, peer);
     if (!local) return [];
     const mine = profileUsage({ ...p, configDir: local }, now, peer.home);
-    const live = typeof p?.name === "string" ? liveUsage(p.name, peerStateDir(peer)) : { cache: null, error: null };
+    const live = liveUsage(p.name, peerStateDir(peer));
     return [withLive(mine, live, live.cache?.accountUuid ?? mine.accountUuid, now)];
   });
 }
 
 const hasNumbers = (p: ProfileUsage) => (p.state === "ok" || p.state === "stale") && p.fetchedAt !== null;
 
-// The other side's running sessions, for the account in its slot: every profile there uses its
-// ~/.claude. Whether a session still runs can't be told from here (its pid is the other
-// side's), so live holds the session ids that side says are running.
-function peerActivity(peer: Peer, running: (peer: Peer) => Set<string> | null): { accountUuid: string; activity: Activity } | null {
-  let accountUuid: unknown;
-  let names: string[];
-  try {
-    accountUuid = JSON.parse(fs.readFileSync(path.join(peer.home, ".claude.json"), "utf8"))?.oauthAccount?.accountUuid;
-    names = fs.readdirSync(path.join(peer.home, ".claude", "sessions")).filter((n) => /^\d+\.json$/.test(n));
-  } catch {
-    return null;
-  }
-  if (typeof accountUuid !== "string") return null;
-  const busy: { id: string; status: string }[] = [];
-  for (const name of names.slice(0, 256)) {
+// The other side's running sessions, by account: each one's folder there says which are busy. Whether a
+// session still runs can't be told from here (its pid is the other side's), so running answers with
+// the session ids that side says are.
+function peerActivity(peer: Peer, running: (peer: Peer) => Set<string> | null): Map<string, Activity> {
+  const busy: { account: string; id: string; status: string }[] = [];
+  for (const p of peerClaude(peer)) {
+    const dir = peerPath(p.configDir, peer);
+    const account = dir && signedIn(dir, peer.home)?.accountUuid;
+    if (!dir || !account) continue;
+    let names: string[] = [];
     try {
-      const s = JSON.parse(fs.readFileSync(path.join(peer.home, ".claude", "sessions", name), "utf8"));
-      if (typeof s?.sessionId === "string" && (s.status === "busy" || s.status === "waiting")) busy.push({ id: s.sessionId, status: s.status });
+      names = fs.readdirSync(path.join(dir, "sessions")).filter((n) => /^\d+\.json$/.test(n));
     } catch {
-      // Being rewritten, or not one: skipped.
+      // No session ran there yet.
+    }
+    for (const name of names.slice(0, 256)) {
+      try {
+        const s = JSON.parse(fs.readFileSync(path.join(dir, "sessions", name), "utf8"));
+        if (typeof s?.sessionId === "string" && (s.status === "busy" || s.status === "waiting")) busy.push({ account, id: s.sessionId, status: s.status });
+      } catch {
+        // Being rewritten, or not one: skipped.
+      }
     }
   }
-  const activity = { working: 0, waiting: 0 };
+  const byAccount = new Map<string, Activity>();
   // Nothing looks alive there: the other side isn't asked at all, so an idle WSL can shut down.
   const live = busy.length ? running(peer) : null;
-  for (const s of busy) if (live?.has(s.id)) s.status === "busy" ? activity.working++ : activity.waiting++;
-  return { accountUuid, activity };
+  for (const s of busy) {
+    if (!live?.has(s.id)) continue;
+    const activity = byAccount.get(s.account) ?? { working: 0, waiting: 0 };
+    s.status === "busy" ? activity.working++ : activity.waiting++;
+    byAccount.set(s.account, activity);
+  }
+  return byAccount;
 }
 
 // view: how to look at the other side; without it, it is read whenever known, and its sessions
 // aren't counted (the usage command doesn't wait on the other side).
 export function readClaudeUsage(now: Date, view?: PeerView): ProfileUsage[] {
-  // The account in use first: the one in this side's slot; the others after, in their order.
-  const current = slotProfile()?.name;
-  const list = sideProfiles()
-    .map((p) => localUsage(p, now))
-    .sort((a, b) => Number(b.name === current) - Number(a.name === current));
+  const list = sideProfiles().map((p) => localUsage(p, now));
   const peer = sidePeer();
   if (!peer || (view && !view.up(peer))) return list;
   const others = peerUsage(peer, now).filter(hasNumbers);
@@ -107,28 +103,11 @@ export function readClaudeUsage(now: Date, view?: PeerView): ProfileUsage[] {
     let out = mine;
     if (twin && !(hasNumbers(mine) && mine.fetchedAt!.getTime() >= twin.fetchedAt!.getTime()))
       out = { ...mine, state: twin.state, fetchedAt: twin.fetchedAt, windows: twin.windows, source: twin.source, from: peer.name };
-    if (there && there.accountUuid === mine.accountUuid) {
+    const working = mine.accountUuid ? there?.get(mine.accountUuid) : undefined;
+    if (working) {
       const here = out.activity ?? { working: 0, waiting: 0 };
-      out = { ...out, activity: { working: here.working + there.activity.working, waiting: here.waiting + there.activity.waiting } };
+      out = { ...out, activity: { working: here.working + working.working, waiting: here.waiting + working.waiting } };
     }
     return out;
   });
-}
-
-// Which profile is in each side's slot: { "WSL": "work", "Windows": "personal" }. The other side
-// only while it is up (view), and only for an account this list knows.
-export function readClaudeSlots(list: ProfileUsage[], view?: PeerView): Record<string, string> {
-  const slots: Record<string, string> = {};
-  const here = slotProfile()?.name;
-  if (here) slots[sideName()] = here;
-  const peer = sidePeer();
-  if (!peer || (view && !view.up(peer))) return slots;
-  try {
-    const uuid = JSON.parse(fs.readFileSync(path.join(peer.home, ".claude.json"), "utf8"))?.oauthAccount?.accountUuid;
-    const there = list.find((p) => p.accountUuid && p.accountUuid === uuid)?.name;
-    if (there) slots[peer.name] = there;
-  } catch {
-    // Nothing signed in there, or nothing to read.
-  }
-  return slots;
 }

@@ -1,8 +1,8 @@
 // `profile add`, `profile list` and `profile remove`: the Claude and ChatGPT profiles of this machine.
 
 import { verifyGlobal } from "../../../core/machine/global.ts";
-import { configDirs, dropProfile, setUpProfile, verifyLogins, verifyProfiles } from "../../../core/accounts/profiles.ts";
-import { listedProfiles, providerById, providerFor, providers, verifyProviderConfigs } from "../../../core/accounts/providers.ts";
+import { configDirs, dropProfile, setUpProfile, signInHint, verifyLogins, verifyProfiles } from "../../../core/accounts/profiles.ts";
+import { currentProfile, listedProfiles, providerById, providerFor, providers, verifyProviderConfigs } from "../../../core/accounts/providers.ts";
 import { findProfile } from "../../../core/machine/machine-state.ts";
 import { fancy, finish, header, line, paint, tone } from "../../../core/output/output.ts";
 import { plural, type Command } from "../shared.ts";
@@ -22,7 +22,7 @@ export const profileAdd: Command = {
     setUpProfile(repo, { name, isDefault: args.default, color: args.color, provider: args.provider });
     const profile = findProfile(name, providerById(args.provider ?? "claude").id);
     const provider = profile && providerFor(profile);
-    finish(profile && provider && !provider.account(profile) ? provider.addHint(name) : "");
+    finish(profile && provider && !provider.account(profile) ? signInHint(profile).replace(/^s/, "S") : "");
   },
 };
 
@@ -39,19 +39,19 @@ export const profileList: Command = {
     }
     header("profile list", `${plural(profiles.length, "profile")}`);
     const width = Math.max(...profiles.map((a) => a.name.length)) + 2;
-    const inSlot = new Map(providers().map((p) => [p, p.slotProfile()?.name]));
+    const current = new Map(providers().map((p) => [p, currentProfile(p)?.name]));
     // With both providers in the list, one heading per group, as in usage.
     const grouped = new Set(profiles.map((a) => providerFor(a))).size > 1;
     let group: string | null = null;
     for (const a of profiles) {
       const who = providerFor(a).account(a);
-      const email = who ? who.shown : "no saved login";
-      const slot = inSlot.get(providerFor(a)) === a.name ? "in the slot" : "";
+      const email = who ? who.shown : "not signed in";
+      const inUse = current.get(providerFor(a)) === a.name ? "current" : "";
       const plan = who ? providerFor(a).labels.plan(who.plan, who.seat) : null;
       if (!fancy) {
         // With both providers, the provider after the name, as switch says it: two profiles may share the name
         const kind = grouped ? providerFor(a).labels.account.padEnd(Math.max(...providers().map((p) => p.labels.account.length)) + 2) : "";
-        console.log(`${a.name.padEnd(width)}${kind}${a.default ? "default  " : "         "}${email}${plan ? `  ${plan}` : ""}${slot ? `  ${slot}` : ""}`);
+        console.log(`${a.name.padEnd(width)}${kind}${a.default ? "default  " : "         "}${email}${plan ? `  ${plan}` : ""}${inUse ? `  ${inUse}` : ""}`);
         continue;
       }
       if (grouped && group !== providerFor(a).labels.account) {
@@ -60,7 +60,7 @@ export const profileList: Command = {
         line(muted(group));
       }
       line();
-      line(`${bold(paint(a.color)(a.name.padEnd(width)))}${a.default ? muted("[default]  ") : "           "}${who ? email : muted(email)}${plan ? `  ${muted(plan)}` : ""}${slot ? `  ${tone.ok(slot)}` : ""}`);
+      line(`${bold(paint(a.color)(a.name.padEnd(width)))}${a.default ? muted("[default]  ") : "           "}${who ? email : muted(email)}${plan ? `  ${muted(plan)}` : ""}${inUse ? `  ${tone.ok(inUse)}` : ""}`);
     }
     verifyProfiles();
     verifyGlobal(repo, configDirs());
@@ -73,7 +73,7 @@ export const profileList: Command = {
 export const profileRemove: Command = {
   name: "profile remove",
   usage: "<name> [--provider claude|chatgpt]",
-  summary: "forget a profile; its saved login is kept",
+  summary: "forget a profile; its folder and login are kept",
   more: ["--provider: which provider's profile, when a Claude and a ChatGPT profile share the name"],
   group: "Profiles",
   run({ args, positional }) {

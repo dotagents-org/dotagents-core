@@ -31,56 +31,63 @@ function tempHome(t: TestContext) {
   return home;
 }
 
-// A profile's login saved in its vault, as dotagents switch --save leaves it. Fake credentials.
-function saveLogin(home: string, name: string, accountUuid: string) {
-  const dir = path.join(home, "state", "vault", name);
+// A profile's login in its folder, as Claude Code leaves it. Fake credentials.
+function signIn(dir: string, accountUuid: string) {
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "credentials.json"), "{}");
-  fs.writeFileSync(path.join(dir, "account.json"), JSON.stringify({ accountUuid, emailAddress: `${accountUuid}@example.com` }));
+  fs.writeFileSync(path.join(dir, ".credentials.json"), "{}");
+  const stateFile = path.basename(dir) === ".claude" ? `${dir}.json` : path.join(dir, ".claude.json");
+  fs.writeFileSync(stateFile, JSON.stringify({ oauthAccount: { accountUuid, emailAddress: `${accountUuid}@example.com` } }));
 }
 
-test("every profile uses ~/.claude: the configuration goes there once, each profile is a record, with no launcher", (t) => {
+test("the first profile keeps ~/.claude and each other has a folder of its own, configured alike and sharing the conversations", async (t) => {
   const home = tempHome(t);
+  fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, mcpServers: { docs: { command: "docs" } }, projects: { "/ws": { hasTrustDialogAccepted: true } }, oauthAccount: { accountUuid: "uuid-a" } }));
   quiet();
   setUpProfile(REPO, { name: "work", isDefault: true });
   setUpProfile(REPO, { name: "personal" });
   assert.equal(state.problems, 0);
-  assert.ok(fs.existsSync(path.join(home, ".claude", "CLAUDE.md")));
-  assert.ok(fs.existsSync(path.join(home, ".claude", "settings.json")));
-  assert.ok(!fs.existsSync(path.join(home, ".claude-personal")), "no folder of its own");
-  assert.ok(!fs.existsSync(launcherFile("personal")), "no launcher");
+  const base = path.join(home, ".claude");
+  const own = path.join(home, ".claude-personal");
   assert.deepEqual(
     loadProfiles().map((a) => [a.name, a.configDir, a.color, Boolean(a.default)]),
-    [
-      ["work", path.join(home, ".claude"), "#D77655", true],
-      ["personal", path.join(home, ".claude"), "#376B80", false],
-    ]
+    [["work", base, "#D77655", true], ["personal", own, "#376B80", false]]
   );
+  for (const dir of [base, own]) for (const file of ["CLAUDE.md", "settings.json"]) assert.ok(fs.existsSync(path.join(dir, file)), `${dir} ${file}`);
+  assert.ok(!fs.existsSync(launcherFile("personal")), "no launcher");
+  fs.writeFileSync(path.join(own, "projects", "conversation.jsonl"), "{}");
+  assert.ok(fs.existsSync(path.join(base, "projects", "conversation.jsonl")), "one account's conversation is in the other's list");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(own, ".claude.json"), "utf8")), { hasCompletedOnboarding: true, mcpServers: { docs: { command: "docs" } } }, "neither the login nor the trust in a project goes along");
 
-  // A second run changes nothing.
+  // Once install configured Codex too, a second run changes nothing.
+  await installProfiles(REPO);
   quiet();
   setUpProfile(REPO, { name: "personal" });
-  installProfiles(REPO);
+  await installProfiles(REPO);
   assert.equal(state.counts.created, undefined);
   assert.equal(state.counts.updated, undefined);
+  quiet();
+  verifyProfiles();
+  assert.equal(state.problems, 0);
 });
 
-test("a profile from the folder per profile moves to ~/.claude: its launcher goes, its folder stays", (t) => {
+test("a profile with a folder of its own from before keeps it, what is in it left alone; its launcher goes", async (t) => {
   const home = tempHome(t);
+  const own = path.join(home, ".claude-personal");
   quiet();
   saveProfile({ name: "work", configDir: path.join(home, ".claude"), color: "#D77655", default: true });
-  saveProfile({ name: "personal", configDir: path.join(home, ".claude-personal"), color: "#376B80" });
-  fs.mkdirSync(path.join(home, ".claude-personal"), { recursive: true });
+  saveProfile({ name: "personal", configDir: own, color: "#376B80" });
+  fs.mkdirSync(path.join(own, "projects"), { recursive: true });
+  fs.writeFileSync(path.join(own, "projects", "old.jsonl"), "{}");
   writeGenerated(launcherFile("personal"), "#!/bin/sh\nexec claude\n", { comment: "#" });
-  writeGenerated(launcherFile("work"), "#!/bin/sh\nexec claude\n", { comment: "#" });
   quiet();
-  installProfiles(REPO);
-  assert.deepEqual(loadProfiles().map((a) => a.configDir), [path.join(home, ".claude"), path.join(home, ".claude")]);
-  assert.ok(!fs.existsSync(launcherFile("personal")) && !fs.existsSync(launcherFile("work")));
-  assert.ok(fs.existsSync(path.join(home, ".claude-personal")), "the old folder is left for you to delete");
-  quiet();
-  installProfiles(REPO);
-  assert.equal(state.counts.updated, undefined, "the second run changes nothing");
+  await installProfiles(REPO);
+  assert.deepEqual(loadProfiles().map((a) => a.configDir), [path.join(home, ".claude"), own]);
+  assert.ok(!fs.existsSync(launcherFile("personal")));
+  assert.ok(fs.existsSync(path.join(own, "projects", "old.jsonl")), "its conversations are never replaced by the link");
+  const events = quiet();
+  verifyProfiles();
+  assert.ok(events.some((e) => e.kind === "check" && !e.passed), "and the checklist says they aren't shared");
+  assert.match(JSON.stringify(events), /not shared: projects;/);
 });
 
 test("a dry run writes no record or configuration", (t) => {
@@ -100,14 +107,14 @@ test("only one profile is the default, and names are checked", (t) => {
   assert.throws(() => setUpProfile(REPO, { name: "personal", color: "blue" }), /#RRGGBB/);
 });
 
-test("removing a profile drops its record, never its saved login", (t) => {
+test("removing a profile drops its record, never its folder nor its login", (t) => {
   const home = tempHome(t);
   quiet();
   setUpProfile(REPO, { name: "personal" });
-  saveLogin(home, "personal", "uuid-b");
+  signIn(path.join(home, ".claude"), "uuid-b");
   dropProfile("personal");
   assert.deepEqual(loadProfiles(), []);
-  assert.ok(fs.existsSync(path.join(home, "state", "vault", "personal", "account.json")));
+  assert.ok(fs.existsSync(path.join(home, ".claude", ".credentials.json")));
   assert.throws(() => dropProfile("personal"), /no profile named/);
 });
 
@@ -116,22 +123,22 @@ test("the checklist fails when two profiles hold the same account, warns about a
   quiet();
   setUpProfile(REPO, { name: "work", isDefault: true });
   setUpProfile(REPO, { name: "personal" });
-  saveLogin(home, "work", "uuid-a");
-  saveLogin(home, "personal", "uuid-b");
+  signIn(path.join(home, ".claude"), "uuid-a");
+  signIn(path.join(home, ".claude-personal"), "uuid-b");
   quiet();
   verifyProfiles();
   assert.equal(state.problems, 0);
 
-  saveLogin(home, "personal", "uuid-a");
+  signIn(path.join(home, ".claude-personal"), "uuid-a");
   process.env.ANTHROPIC_API_KEY = "x";
   quiet();
   verifyProfiles();
   assert.equal(state.counts.failed, 1);
   assert.equal(state.counts.warnings, 1);
 
-  fs.rmSync(path.join(home, "state", "vault", "personal"), { recursive: true });
+  fs.rmSync(path.join(home, ".claude-personal", ".credentials.json"));
   delete process.env.ANTHROPIC_API_KEY;
   quiet();
   verifyProfiles();
-  assert.equal(state.counts.warnings, 1, "personal has no saved login");
+  assert.equal(state.counts.warnings, 1, "personal isn't signed in");
 });

@@ -1,9 +1,7 @@
 // Live usage (ADR 0003): each profile's usage asked of Anthropic's OAuth usage endpoint, with the
-// login Claude Code keeps, about once a minute. The access token is renewed here only when it is
-// about to expire, and the rotated token written back at once to the copy it came from: a renewal
-// spends the old refresh token, so a copy left behind signs that profile out. A copy Claude Code
-// also uses (the slot, a profile's own folder) is renewed only once it has expired, since Claude
-// Code renews before that while a session runs; the vault's copy is renewed a few minutes early.
+// login in the profile's folder, about once a minute. The access token is renewed here only once it has
+// expired, since Claude Code renews it before that while a session runs, and the rotated token is
+// written back at once: a renewal spends the old refresh token.
 //
 // What comes back is kept in <state>/usage/<profile>.json, in the shape of Claude Code's own cache,
 // so every surface reads it next to that cache (core/accounts/providers/claude-snapshot.ts) and none asks again. Errors and
@@ -17,7 +15,7 @@ import { log } from "../../machine/log.ts";
 import { PALETTE, type Profile, claudeProfiles } from "../../machine/machine-state.ts";
 import { maskUsageError, readRecord } from "../usage-record.ts";
 import { defaultConfigDir } from "../../claude-code.ts";
-import { liveLogin, loginMark } from "./claude-store.ts";
+import { loginIn, loginMark } from "./claude-store.ts";
 import { withLoginLock, writePrivate } from "../vault.ts";
 import type { Asked } from "../providers.ts";
 import { normalize } from "../usage.ts";
@@ -36,9 +34,6 @@ const CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const BETA = "oauth-2025-04-20";
 // dotagents says who it is: the Usage Policy forbids misrepresenting the client being used.
 const USER_AGENT = `dotagents/${JSON.parse(fs.readFileSync(new URL("../../../package.json", import.meta.url), "utf8")).version}`;
-
-// Early renewal of the vault's copy, which nobody else renews.
-const RENEW_EARLY_MS = 5 * 60_000;
 
 // The live usage of a profile, as the snapshot reads it: the cache-shaped part and the last error.
 export function liveUsage(name: string, dir?: string) {
@@ -73,17 +68,17 @@ const readCredentials = (file: string): { text: string; all: Record<string, unkn
 
 type UsageLogin = { token: string; accountUuid: string; mark: string | null };
 
-// Select the login and read its credentials under the same lock, since a switch can move it to
-// the vault. Pass the identity and mark along with the token so a later switch cannot change them.
+// The login and its credentials are read under the same lock, since a sign-in can replace them. The
+// identity and mark go along with the token, so what comes back is kept for that login.
 async function usageLogin(p: Profile, fetcher: Fetcher, now: () => number): Promise<UsageLogin | { error: string; refusedMark?: string | null }> {
   return withLoginLock(async () => {
-    const login = liveLogin(p);
-    if (!login) return { error: "no login saved for it" };
-    const { file, shared, accountUuid } = login;
+    const login = loginIn(p.configDir);
+    if (!login) return { error: "not signed in" };
+    const { file, id: accountUuid } = login;
     const creds = readCredentials(file);
     if (!creds || typeof creds.oauth.accessToken !== "string" || !creds.oauth.accessToken) return { error: "no login in its credentials; sign in again" };
     const expiresAt = typeof creds.oauth.expiresAt === "number" ? creds.oauth.expiresAt : 0;
-    if (expiresAt - now() > (shared ? 0 : RENEW_EARLY_MS)) return { token: creds.oauth.accessToken, accountUuid, mark: loginMark(creds.text) };
+    if (expiresAt > now()) return { token: creds.oauth.accessToken, accountUuid, mark: loginMark(creds.text) };
     if (typeof creds.oauth.refreshToken !== "string" || !creds.oauth.refreshToken) return { error: "the login expired and has no refresh token; sign in again" };
     const res = await fetcher(TOKEN_URL, {
       method: "POST",

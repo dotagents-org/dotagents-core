@@ -539,9 +539,9 @@ export function writeArchive(transcript: string, projectRoot: string, labels: Ac
 // dotagents' state folder: DOTAGENTS_STATE_DIR, else ~/.config/dotagents.
 const dotagentsState = () => process.env.DOTAGENTS_STATE_DIR || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "dotagents");
 
-// The accounts this machine knows, to name them: dotagents keeps each profile's account in
-// <state>/vault/<profile>/account.json (DOTAGENTS_STATE_DIR, else ~/.config/dotagents), and Claude
-// Code the signed-in one in ~/.claude.json. Only the id and the email are read, never a credential.
+// The accounts this machine knows, to name them: each Claude profile of dotagents (<state>/profiles.json)
+// is signed in in its own config folder, whose state file Claude Code keeps. Only the id and the email
+// are read, never a credential.
 export function knownAccounts(claudeHome: string): AccountLabels {
   const labels: AccountLabels = new Map();
   const read = (file: string) => {
@@ -552,15 +552,18 @@ export function knownAccounts(claudeHome: string): AccountLabels {
       return null;
     }
   };
-  const vault = path.join(dotagentsState(), "vault");
-  for (const name of fs.existsSync(vault) ? fs.readdirSync(vault).sort() : []) {
-    const account = read(path.join(vault, name, "account.json"));
-    if (str(account?.accountUuid)) labels.set(account!.accountUuid, str(account!.emailAddress) ? `${name} (${account!.emailAddress})` : name);
-  }
   // ~/.claude.json for the default folder, <folder>/.claude.json for another one.
-  const isDefault = path.resolve(claudeHome) === path.join(os.homedir(), ".claude");
-  const oauth = read(isDefault ? path.join(os.homedir(), ".claude.json") : path.join(claudeHome, ".claude.json"))?.oauthAccount;
-  if (isObject(oauth) && str(oauth.accountUuid) && !labels.has(oauth.accountUuid) && str(oauth.emailAddress)) labels.set(oauth.accountUuid, oauth.emailAddress);
+  const signedIn = (folder: string) => {
+    const account = read(path.resolve(folder) === path.join(os.homedir(), ".claude") ? path.join(os.homedir(), ".claude.json") : path.join(folder, ".claude.json"))?.oauthAccount;
+    return isObject(account) && str(account.accountUuid) ? { id: account.accountUuid as string, email: str(account.emailAddress) } : null;
+  };
+  const profiles = read(path.join(dotagentsState(), "profiles.json"))?.profiles;
+  for (const p of Array.isArray(profiles) ? profiles : []) {
+    const account = isObject(p) && (p.provider ?? "claude") === "claude" && str(p.configDir) ? signedIn(p.configDir) : null;
+    if (account && !labels.has(account.id)) labels.set(account.id, account.email ? `${p.name} (${account.email})` : p.name);
+  }
+  const here = signedIn(claudeHome);
+  if (here?.email && !labels.has(here.id)) labels.set(here.id, here.email);
   return labels;
 }
 

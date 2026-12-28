@@ -12,9 +12,9 @@ import { type SpawnAppServer } from "../../core/accounts/providers/codex-usage.t
 import { ASK_EVERY_MS } from "../../core/accounts/usage-record.ts";
 import { fetchUsage, refreshUsage } from "../../core/accounts/usage-refresh.ts";
 import { loadProfiles, saveMachine, saveProfile } from "../../core/machine/machine-state.ts";
-import { peerCodexFolders, readCodexSlots, readCodexUsage as codexUsage } from "../../core/accounts/providers/codex-usage.ts";
+import { peerCodexFolders, readCodexUsage as codexUsage } from "../../core/accounts/providers/codex-usage.ts";
 import { state } from "../../core/state.ts";
-import { type PeerSwitch, switchProfile } from "../../core/accounts/switch.ts";
+import { startAnswer } from "../../core/accounts/snapshot.ts";
 import { type ProfileUsage, usageLines } from "../../core/accounts/usage.ts";
 import { pathToFileURL } from "node:url";
 import { withLoginLock } from "../../core/accounts/vault.ts";
@@ -28,7 +28,7 @@ import { REPO, quiet } from "../helpers.ts";
 const FAKE = path.join(REPO, "test", "fixtures", "fake-app-server.mjs");
 const NOW = Date.parse("2026-11-16T12:00:00Z");
 
-// hopper is in the slot (~/.codex); dijkstra's login is only in its vault.
+// hopper's CODEX_HOME is ~/.codex; dijkstra has one of its own.
 async function machine(t: TestContext) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "dotagents-codex-usage-"));
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, DOTAGENTS_STATE_DIR: process.env.DOTAGENTS_STATE_DIR, CODEX_HOME: process.env.CODEX_HOME, PATH: process.env.PATH };
@@ -41,16 +41,13 @@ async function machine(t: TestContext) {
   });
   const events = quiet();
   saveProfile({ name: "hopper", configDir: path.join(home, ".codex"), color: "#7B61A8", provider: "chatgpt" });
-  saveProfile({ name: "dijkstra", configDir: path.join(home, ".codex"), color: "#B8862B", provider: "chatgpt" });
-  const noPeer: PeerSwitch = () => ({ ok: true, detail: "" });
-  const codex = { daemon: () => null };
-  const slot = path.join(home, ".codex", "auth.json");
-  fs.mkdirSync(path.dirname(slot), { recursive: true });
-  fs.writeFileSync(slot, auth("user-dijkstra", "dijkstra1"));
-  await switchProfile({ save: "dijkstra", peer: noPeer, codex });
-  fs.writeFileSync(slot, auth("user-hopper", "hopper1"));
-  await switchProfile({ save: "hopper", peer: noPeer, codex });
-  return { home, events, log: path.join(home, "fake.log"), slot, vault: (name: string) => path.join(home, "state", "vault", `${name}.chatgpt`, "auth.json") };
+  saveProfile({ name: "dijkstra", configDir: path.join(home, ".codex-dijkstra"), color: "#B8862B", provider: "chatgpt" });
+  const file = (name: string) => path.join(home, name === "hopper" ? ".codex" : `.codex-${name}`, "auth.json");
+  for (const name of ["hopper", "dijkstra"]) {
+    fs.mkdirSync(path.dirname(file(name)), { recursive: true });
+    fs.writeFileSync(file(name), auth(`user-${name}`, `${name}1`));
+  }
+  return { home, events, log: path.join(home, "fake.log"), file };
 }
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -72,33 +69,21 @@ const profile = (name: string) => loadProfiles().find((p) => p.name === name)!;
 const record = (home: string, name: string) => JSON.parse(fs.readFileSync(path.join(home, "state", "usage", `${name}.chatgpt.json`), "utf8"));
 const read = (name: string, now = NOW) => codexUsage(new Date(now)).find((p) => p.name === name)!;
 
-test("a good answer from a profile outside the slot: asked in a temporary folder, windows by length", async (t) => {
+test("a good answer: asked in the profile's own CODEX_HOME, windows by length", async (t) => {
   const m = await machine(t);
-  const before = fs.readFileSync(m.vault("dijkstra"), "utf8");
-  const slotBefore = fs.readFileSync(m.slot, "utf8");
+  const before = fs.readFileSync(m.file("dijkstra"), "utf8");
   const res = await fetchUsage(profile("dijkstra"), { spawnIt: fake(m.log, "good"), now: () => NOW });
   assert.equal(res.status, "updated");
   const log = entries(m.log);
   const start = log.find((e) => e.start)!;
-  assert.notEqual(start.home, path.join(m.home, ".codex"), "never the real slot's folder");
-  assert.ok(start.config, "the copy has a config.toml");
-  assert.equal(fs.existsSync(start.home), false, "the temporary folder is gone");
+  assert.equal(start.home, path.dirname(m.file("dijkstra")));
   assert.deepEqual(log.filter((e) => e.method).map((e) => e.method), ["initialize", "initialized", "account/rateLimits/read"]);
   assert.equal(log.find((e) => e.method === "initialize")!.params.clientInfo.name, "dotagents");
-  assert.equal(fs.readFileSync(m.vault("dijkstra"), "utf8"), before, "an unchanged copy is not written back");
-  assert.equal(fs.readFileSync(m.slot, "utf8"), slotBefore, "the slot is not touched");
+  assert.equal(fs.readFileSync(m.file("dijkstra"), "utf8"), before, "dotagents never writes the login");
   const p = read("dijkstra");
   assert.deepEqual([p.state, p.source, p.plan, p.provider], ["ok", "live", "team", "chatgpt"]);
   assert.deepEqual(p.windows.map((w) => [w.kind, w.pct, w.reset]), [["session", 42, false], ["week", 17, false]]);
   assert.equal(p.windows[0].resetsAt?.getTime(), NOW + 3_600_000);
-});
-
-test("the profile in the slot is asked in the real CODEX_HOME", async (t) => {
-  const m = await machine(t);
-  const res = await fetchUsage(profile("hopper"), { spawnIt: fake(m.log, "good"), now: () => NOW });
-  assert.equal(res.status, "updated");
-  assert.equal(entries(m.log).find((e) => e.start)!.home, path.join(m.home, ".codex"));
-  assert.equal(read("hopper").windows.length, 2);
 });
 
 test("the older rateLimits field and windows in any order are read the same", async (t) => {
@@ -151,35 +136,27 @@ test("a Codex without account/rateLimits/read says to update it", async (t) => {
   assert.equal("refused" in record(m.home, "dijkstra"), false);
 });
 
-test("a failure after Codex renewed the copy still writes the renewed login to the vault", async (t) => {
+test("a failure after Codex renewed the login marks the renewed one", async (t) => {
   const m = await machine(t);
-  const old = fs.readFileSync(m.vault("dijkstra"), "utf8");
+  const old = fs.readFileSync(m.file("dijkstra"), "utf8");
   const res = await fetchUsage(profile("dijkstra"), { spawnIt: fake(m.log, "renewed"), now: () => NOW });
   assert.equal(res.status, "failed");
-  const kept = fs.readFileSync(m.vault("dijkstra"), "utf8");
+  const kept = fs.readFileSync(m.file("dijkstra"), "utf8");
   assert.notEqual(kept, old);
   assert.equal(JSON.parse(kept).tokens.refresh_token, `${JSON.parse(old).tokens.refresh_token}-renewed`);
-  assert.equal(record(m.home, "dijkstra").refused, codexLoginMark(kept), "the refused login is the one the vault keeps now");
-  assert.equal(fs.existsSync(entries(m.log).find((e) => e.start)!.home), false);
-});
-
-test("a copy that turned into another person's login is not written back", async (t) => {
-  const m = await machine(t);
-  const old = fs.readFileSync(m.vault("dijkstra"), "utf8");
-  await fetchUsage(profile("dijkstra"), { spawnIt: fake(m.log, "swapuser"), now: () => NOW });
-  assert.equal(fs.readFileSync(m.vault("dijkstra"), "utf8"), old);
+  assert.equal(record(m.home, "dijkstra").refused, codexLoginMark(kept), "the refused login is the one there now");
 });
 
 test("a login OpenAI refuses is recorded with its mark, and the profile says to sign in again", async (t) => {
   const m = await machine(t);
-  const vault = fs.readFileSync(m.vault("dijkstra"), "utf8");
+  const login = fs.readFileSync(m.file("dijkstra"), "utf8");
   const res = await fetchUsage(profile("dijkstra"), { spawnIt: fake(m.log, "refused"), now: () => NOW });
   assert.equal(res.status, "failed");
   assert.match(res.detail, /OpenAI refused the login/);
-  assert.equal(record(m.home, "dijkstra").refused, codexLoginMark(vault));
+  assert.equal(record(m.home, "dijkstra").refused, codexLoginMark(login));
   const slot = await fetchUsage(profile("hopper"), { spawnIt: fake(m.log, "refused"), now: () => NOW });
   assert.equal(slot.status, "failed");
-  assert.equal(record(m.home, "hopper").refused, codexLoginMark(fs.readFileSync(m.slot, "utf8")), "for the slot's profile, the slot's login");
+  assert.equal(record(m.home, "hopper").refused, codexLoginMark(fs.readFileSync(m.file("hopper"), "utf8")), "each profile, its own login");
   assert.match(read("dijkstra").error ?? "", /sign in again with: dotagents login dijkstra/);
   // A good answer clears it.
   await fetchUsage(profile("dijkstra"), { spawnIt: fake(m.log, "good"), now: () => NOW + 3_600_000, force: true });
@@ -211,7 +188,7 @@ test("every profile is asked about once a minute, as Claude's, usage --refresh a
   assert.equal((await ask("dijkstra", "good")).status, "ok");
   assert.equal(asked(), 2);
   now += 2000;
-  assert.equal((await ask("hopper", "good")).status, "updated", "the slot's, after a minute");
+  assert.equal((await ask("hopper", "good")).status, "updated", "after a minute");
   assert.equal((await ask("dijkstra", "good")).status, "updated", "the other one too, after a minute");
   assert.equal(asked(), 4);
   assert.equal((await ask("dijkstra", "good", true)).status, "updated", "--refresh asks now");
@@ -239,10 +216,10 @@ test("a missing codex command is a clear failure", async (t) => {
   assert.match(res.detail, /couldn't run codex/);
 });
 
-test("a profile with no saved login is not asked, and a dry run asks nothing", async (t) => {
+test("a profile that isn't signed in is not asked, and a dry run asks nothing", async (t) => {
   const m = await machine(t);
-  saveProfile({ name: "knuth", configDir: path.join(m.home, ".codex"), color: "#2E7D6B", provider: "chatgpt" });
-  assert.deepEqual(await fetchUsage(profile("knuth"), { spawnIt: fake(m.log, "good"), now: () => NOW }), { status: "failed", detail: "no login saved for it" });
+  saveProfile({ name: "knuth", configDir: path.join(m.home, ".codex-knuth"), color: "#2E7D6B", provider: "chatgpt" });
+  assert.deepEqual(await fetchUsage(profile("knuth"), { spawnIt: fake(m.log, "good"), now: () => NOW }), { status: "failed", detail: "not signed in" });
   state.dryRun = true;
   assert.equal((await fetchUsage(profile("dijkstra"), { spawnIt: fake(m.log, "good"), now: () => NOW })).status, "ok");
   assert.equal(entries(m.log).length, 0);
@@ -276,7 +253,7 @@ test("usage --refresh --json in a temporary home carries the Codex windows from 
   assert.ok(!run.stdout.includes(token("hopper")) && !run.stderr.includes(token("dijkstra")));
 });
 
-test("a usage query waiting for the lock uses the renewed vault login", async (t) => {
+test("a usage query waiting for the lock reads the login renewed meanwhile", async (t) => {
   const m = await machine(t);
   const fresh = auth("user-dijkstra", "dijkstra-renewed");
   let seen = "";
@@ -290,23 +267,10 @@ test("a usage query waiting for the lock uses the renewed vault login", async (t
       },
     });
     await new Promise((resolve) => setTimeout(resolve, 25));
-    fs.writeFileSync(m.vault("dijkstra"), fresh);
+    fs.writeFileSync(m.file("dijkstra"), fresh);
   });
   assert.equal((await pending!).status, "updated");
   assert.equal(seen, fresh, "a refresh token read before waiting may already be spent");
-});
-
-test("a usage query rechecks the slot after a switch while waiting for the lock", async (t) => {
-  const m = await machine(t);
-  let pending: ReturnType<typeof fetchUsage>;
-  await withLoginLock(async () => {
-    pending = fetchUsage(profile("hopper"), { spawnIt: fake(m.log, "good"), now: () => NOW });
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    fs.writeFileSync(m.slot, fs.readFileSync(m.vault("dijkstra")));
-  });
-  assert.equal((await pending!).status, "updated");
-  assert.notEqual(entries(m.log).find((e) => e.start)!.home, path.dirname(m.slot));
-  assert.equal(record(m.home, "hopper").user, "user-hopper");
 });
 
 test("concurrent usage queries recheck the interval under the lock", async (t) => {
@@ -345,7 +309,7 @@ test("a login lock timeout is a failed refresh without changing the holder's rec
   assert.equal(entries(m.log).length, 0, "no app-server starts without the lock");
 });
 
-test("a server that ignores SIGTERM is gone before its renewed login is kept and home removed", async (t) => {
+test("a server that ignores SIGTERM is gone before its login is read again", async (t) => {
   if (process.platform === "win32") return t.skip("SIGTERM handlers are a POSIX process behavior");
   const m = await machine(t);
   let child: ReturnType<SpawnAppServer>;
@@ -364,11 +328,10 @@ test("a server that ignores SIGTERM is gone before its renewed login is kept and
     t.after(() => child.kill("SIGKILL"));
     return child;
   };
-  const old = JSON.parse(fs.readFileSync(m.vault("dijkstra"), "utf8"));
+  const old = JSON.parse(fs.readFileSync(m.file("dijkstra"), "utf8"));
   assert.equal((await fetchUsage(profile("dijkstra"), { spawnIt, now: () => NOW })).status, "updated");
-  assert.throws(() => process.kill(child!.pid!, 0), "the process must exit before cleanup");
-  assert.equal(JSON.parse(fs.readFileSync(m.vault("dijkstra"), "utf8")).tokens.refresh_token, old.tokens.refresh_token + "-renewed");
-  assert.equal(fs.existsSync(entries(m.log).find((e) => e.start)!.home), false);
+  assert.throws(() => process.kill(child!.pid!, 0), "the process has exited");
+  assert.equal(JSON.parse(fs.readFileSync(m.file("dijkstra"), "utf8")).tokens.refresh_token, old.tokens.refresh_token + "-renewed");
 });
 
 test("a server can fill stderr without blocking its JSON-RPC answer", async (t) => {
@@ -422,21 +385,21 @@ test("Windows usage termination stops the shell and its child tree with a valida
   assert.equal(calls.length, 1, "invalid PIDs never reach taskkill");
 });
 
-test("a slot changed externally during usage cannot assign another account's numbers or refusal to the old profile", async (t) => {
+test("a folder signed in to another account during the query gives its profile neither numbers nor a refusal", async (t) => {
   const m = await machine(t);
   const previous = { version: 1, provider: "chatgpt", user: "user-hopper", fetchedAtMs: NOW - ASK_EVERY_MS, askedAtMs: NOW - ASK_EVERY_MS, windows: [{ kind: "session", pct: 9, resetsAt: NOW + 3_600_000 }] };
   const file = path.join(m.home, "state", "usage", "hopper.chatgpt.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   for (const mode of ["good", "refused"]) {
     fs.writeFileSync(file, JSON.stringify(previous));
-    fs.writeFileSync(m.slot, fs.readFileSync(m.vault("hopper")));
+    fs.writeFileSync(m.file("hopper"), auth("user-hopper", "hopper1"));
     const spawnIt: SpawnAppServer = (home) => {
-      fs.writeFileSync(m.slot, fs.readFileSync(m.vault("dijkstra")));
+      fs.writeFileSync(m.file("hopper"), fs.readFileSync(m.file("dijkstra")));
       return fake(m.log, mode)(home);
     };
     const result = await fetchUsage(profile("hopper"), { spawnIt, now: () => NOW });
     assert.equal(result.status, "failed");
-    assert.match(result.detail, /slot changed accounts/);
+    assert.match(result.detail, /hopper changed accounts/);
     const kept = record(m.home, "hopper");
     assert.equal(kept.user, "user-hopper");
     assert.equal(kept.fetchedAtMs, previous.fetchedAtMs);
@@ -446,7 +409,7 @@ test("a slot changed externally during usage cannot assign another account's num
   }
 });
 
-test("Windows closes an app-server tree before removing its temporary login", async (t) => {
+test("Windows closes an app-server tree with its shell", async (t) => {
   if (process.platform !== "win32") return t.skip("requires Windows taskkill and inherited pipe behavior");
   const m = await machine(t);
   let wrapper: ReturnType<SpawnAppServer>;
@@ -460,10 +423,9 @@ test("Windows closes an app-server tree before removing its temporary login", as
   const start = entries(m.log).find((e) => e.start)!;
   assert.throws(() => process.kill(wrapper!.pid!, 0), "the shell's equivalent process is gone");
   assert.throws(() => process.kill(start.pid, 0), "the nested app-server is gone too");
-  assert.equal(fs.existsSync(start.home), false);
 });
 
-test("the other side's newer reading of the same ChatGPT account wins, matched by user, and its slot is found in its CODEX_HOME", async (t) => {
+test("the other side's newer reading of the same ChatGPT account wins, matched by user, and its current account is found in its CODEX_HOME", async (t) => {
   const { home } = await machine(t);
   const peer = path.join(home, "peer");
   const peerName = process.platform === "win32" ? "WSL" : "Windows";
@@ -492,14 +454,14 @@ test("the other side's newer reading of the same ChatGPT account wins, matched b
   // A side that is down isn't read
   usage(peerState, "work-gpt", "user-hopper", NOW, 80);
   assert.equal(codexUsage(new Date(NOW), { up: () => false }).find((p) => p.name === "hopper")!.from, undefined);
-  // The slot there: the folder its profiles use, not ~/.codex
+  // The current one there: the folder its profile uses, not ~/.codex
   fs.mkdirSync(path.join(peer, ".codex"), { recursive: true });
   fs.writeFileSync(path.join(peer, ".codex", "auth.json"), auth("user-hopper", "hopper-there"));
   fs.writeFileSync(path.join(codexThere, "auth.json"), auth("user-dijkstra", "dijkstra-there"));
-  assert.equal(readCodexSlots()[peerName], "dijkstra");
-  // A configured folder that can't be reached from here: no slot there, never ~/.codex's login
+  assert.equal(startAnswer(new Date(NOW), { up: () => true }).slots.chatgpt?.[peerName], "dijkstra");
+  // A configured folder that can't be reached from here: no account there, never ~/.codex's login
   fs.writeFileSync(path.join(peerState, "profiles.json"), JSON.stringify({ version: 2, profiles: [{ name: "work-gpt", configDir: path.join(peer, "gone"), color: "#7B61A8", provider: "chatgpt" }] }));
-  assert.equal(readCodexSlots()[peerName], undefined);
+  assert.equal(startAnswer(new Date(NOW), { up: () => true }).slots.chatgpt?.[peerName], undefined);
 });
 
 test("the peer's default Codex folder is used only when no profile configures it", async (t) => {
@@ -517,19 +479,16 @@ test("the peer's default Codex folder is used only when no profile configures it
   fs.writeFileSync(path.join(day, `rollout-2026-11-18T10-00-00-${id}.jsonl`), `${JSON.stringify({ type: "session_meta", payload: { id } })}\n`);
   const warnings: string[] = [];
   const warn = (msg: string) => warnings.push(msg);
-  const slots = () => readCodexSlots({ up: () => true, warn });
   const sessions = () => listSessions({ agent: "codex", warn });
-  assert.equal(slots()[peer.name], "hopper");
   assert.deepEqual(sessions().map((s) => s.id), [id]);
   assert.deepEqual(warnings, []);
   fs.writeFileSync(file, JSON.stringify({ version: 1, profiles: [] }));
-  assert.equal(slots()[peer.name], "hopper", "a supported file without a ChatGPT profile also uses the default");
+  assert.deepEqual(sessions().map((s) => s.id), [id], "a supported file without a ChatGPT profile also uses the default");
 
   const check = (reason: RegExp) => {
     warnings.length = 0;
-    assert.equal(slots()[peer.name], undefined);
-    assert.deepEqual(sessions(), []);
-    assert.equal(warnings.length, 2);
+      assert.deepEqual(sessions(), []);
+    assert.equal(warnings.length, 1);
     for (const warning of warnings) assert.match(warning, reason);
     assert.ok("error" in peerCodexFolders(peer));
   };

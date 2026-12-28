@@ -10,7 +10,6 @@ export type CliArgs = {
   port?: string;
   side?: string;
   here?: boolean;
-  save?: string;
   "dry-run"?: boolean;
   help?: boolean;
   "no-pull"?: boolean;

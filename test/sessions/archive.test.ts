@@ -146,13 +146,15 @@ test("the archive names the account that ran the session, and the others when it
   assert.equal(accountsText(session.accounts), "`aaaaaaaa`; also used by `bbbbbbbb`", "an unknown account shows its id's start");
 });
 
-test("run as a command, the script names accounts from dotagents' vault and Claude Code's login", (t) => {
+test("run as a command, the script names accounts from dotagents' profiles and Claude Code's login", (t) => {
   const s = setup(t);
   fs.appendFileSync(s.transcript, `${owner(A)}\n${owner(B)}\n`);
-  const vault = path.join(s.root, "state", "vault", "work");
-  fs.mkdirSync(vault, { recursive: true });
-  fs.writeFileSync(path.join(vault, "account.json"), JSON.stringify({ accountUuid: A, emailAddress: "a@example.com" }));
-  fs.writeFileSync(path.join(vault, "credentials.json"), "{\"secret\":\"never-read\"}");
+  const folder = path.join(s.root, "claude-work");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: A, emailAddress: "a@example.com" } }));
+  fs.writeFileSync(path.join(folder, ".credentials.json"), "{\"secret\":\"never-read\"}");
+  fs.mkdirSync(path.join(s.root, "state"), { recursive: true });
+  fs.writeFileSync(path.join(s.root, "state", "profiles.json"), JSON.stringify({ version: 4, profiles: [{ name: "work", configDir: folder, color: "#D77655" }] }));
   fs.writeFileSync(path.join(s.claude, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: B, emailAddress: "b@example.com" } }));
   const root = path.join(s.root, "proj");
   assert.equal(s.run(SCRIPT, "--transcript", s.transcript, "--project-root", root).status, 0);

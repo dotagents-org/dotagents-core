@@ -2,9 +2,9 @@
 // start API): each provider reads its own (core/accounts/providers/), in the providers' order, and this
 // module puts them together, with the current account of each and the sides.
 
-import { type Peer, sideName, sidePeer } from "../machine/machine-state.ts";
+import { type Peer, loadCurrent, peerPath, peerProfiles, peerStateDir, providerOf, sideName, sidePeer } from "../machine/machine-state.ts";
 import { peerUp } from "../machine/peer.ts";
-import { providers } from "./providers.ts";
+import { type Provider, currentProfile, ownerOf, providers } from "./providers.ts";
 import { peerRunningLater } from "../sessions/sessions.ts";
 import { AVATAR_STATES, type AvatarState, type ProfileUsage, avatarState, avatarWorking, elapsedPct, pace } from "./usage.ts";
 
@@ -52,9 +52,37 @@ export function watchPeer({ up = peerUp, running = runningIfUp, now = Date.now }
   };
 }
 
-// The current account: the one in a slot, in the worst state (the same one on both sides
-// after a switch, else the worse of the two). Ties keep the first profile in the list. With no
-// account in a slot, the brand in the worst state of all.
+// The profile new sessions open in on each side: { "WSL": "work", "Windows": "personal" }. The other
+// side only while it is up (view), and named as here, by the account it holds.
+function currentOnEachSide(provider: Provider, view?: PeerView): Record<string, string> {
+  const sides: Record<string, string> = {};
+  const here = currentProfile(provider);
+  if (here) sides[sideName()] = here.name;
+  const peer = sidePeer();
+  if (!peer || (view && !view.up(peer))) return sides;
+  const remote = peerProfiles(peer);
+  if ("error" in remote) {
+    view?.warn?.(`can't read the profiles on ${peer.name}: ${remote.error}`);
+    return sides;
+  }
+  const theirs = remote.profiles.filter((p) => providerOf(p) === provider.id);
+  let chosen: string | undefined;
+  try {
+    chosen = loadCurrent(peerStateDir(peer))[provider.id]?.profile;
+  } catch {
+    // Not readable there: as when nothing was chosen.
+  }
+  const current = theirs.find((p) => p.name === chosen) ?? theirs.find((p) => !p.configDir.endsWith(`-${p.name}`)) ?? theirs[0];
+  const dir = current && peerPath(current.configDir, peer);
+  const account = dir && provider.login(dir, peer.home)?.id;
+  const there = account && ownerOf(provider, account);
+  if (there) sides[peer.name] = there.name;
+  return sides;
+}
+
+// The current account: a side's, in the worst state (the same one on both sides after a switch, else
+// the worse of the two). Ties keep the first profile in the list. With none, the brand in the worst
+// state of all.
 export function currentFor(list: ProfileUsage[], slots: Record<string, string>, now: Date): { profile: string; state: AvatarState } {
   const rank = (p: ProfileUsage) => AVATAR_STATES.indexOf(avatarState(p, now));
   const current = list.filter((p) => Object.values(slots).includes(p.name));
@@ -86,14 +114,17 @@ export function usageJson(list: ProfileUsage[], now: Date) {
   };
 }
 
-// Each provider's profiles, each one marked with its provider, with the profile in each side's slot
-// and the current one. The profile in this side's slot comes first, then the one in the other
-// side's, then the rest, each in the order the provider read them, so the account in use here leads
+// Each provider's profiles, each one marked with its provider, with the current one of each side (the
+// API's slots, as it named them from the start) and the one to show. This side's comes first, then the
+// other side's, then the rest, each in the order the provider read them, so the account in use here leads
 // the usage, the panel and the switch list, for every provider alike.
-const readEach = (now: Date, view?: PeerView) =>
-  providers().map((p) => {
+const readEach = (now: Date, asked?: PeerView) => {
+  // Every provider reads the other side's one profiles file: what is wrong with it is said once
+  const said = new Set<string>();
+  const view = asked && { ...asked, warn: (message: string) => void (said.has(message) || (said.add(message), asked.warn?.(message))) };
+  return providers().map((p) => {
     const read = p.readUsage(now, view).map((u) => ({ ...u, provider: p.id }));
-    const slots = p.readSlots(read, view);
+    const slots = currentOnEachSide(p, view);
     const here = slots[sideName()];
     const inSlots = Object.values(slots);
     const rank = (u: ProfileUsage) => (here === u.name ? 0 : inSlots.includes(u.name) ? 1 : 2);
@@ -101,6 +132,7 @@ const readEach = (now: Date, view?: PeerView) =>
     const current = list.length ? currentFor(list, slots, now) : null;
     return { provider: p, list, slots, current };
   });
+};
 
 // The usage command's list: every provider's profiles, in the providers' order. A profile names its
 // provider once a provider after the first (Claude) has profiles.
@@ -111,8 +143,8 @@ export function readAll(now: Date, view?: PeerView): ProfileUsage[] {
 }
 
 // What the start API answers (docs/start-api.md, apiVersion 3), all in one place so a test reads it
-// whole: the usage JSON of every profile, in the providers' order, the profile in each side's slot
-// per provider, and the current one of each provider that has profiles.
+// whole: the usage JSON of every profile, in the providers' order, the current profile on each
+// side per provider (slots), and the one to show of each provider that has profiles.
 export function startAnswer(now: Date, view?: PeerView) {
   const each = readEach(now, view);
   const slots = Object.fromEntries(each.map((e) => [e.provider.id, e.slots]));

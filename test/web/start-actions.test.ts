@@ -30,8 +30,8 @@ test("start actions reject missing profiles and sides and preserve provider desk
   fs.writeFileSync(path.join(state, "profiles.json"), JSON.stringify({ version: 2, profiles: [
     { name: "claude", configDir: path.join(root, "claude-profile"), color: "#D77655", default: true },
     { name: "chatgpt", provider: "chatgpt", configDir: path.join(root, "codex-profile"), color: "#376B80" },
-    { name: "turing", configDir: path.join(root, "claude-profile"), color: "#D77655" },
-    { name: "turing", provider: "chatgpt", configDir: path.join(root, "codex-profile"), color: "#D77655" },
+    { name: "turing", configDir: path.join(root, "claude-turing"), color: "#D77655" },
+    { name: "turing", provider: "chatgpt", configDir: path.join(root, "codex-turing"), color: "#D77655" },
   ] }));
   fs.writeFileSync(path.join(state, "machine.json"), JSON.stringify({ version: 1, peer: { name: "Windows", home: path.join(root, "peer"), nativeHome: "C:\\Users\\test" } }));
   const bin = path.join(root, "bin");
@@ -65,31 +65,31 @@ test("start actions reject missing profiles and sides and preserve provider desk
   assert.equal((await ask("switch", { profile: "turing", provider: "gemini" })).status, 404);
   assert.deepEqual(await ask("switch", { profile: "claude", side: "nowhere" }), { status: 404, body: { apiVersion: 3, ok: false, detail: "no such side" } });
   assert.equal((await ask("switch", { profile: "claude" })).status, 409);
-  const vault = path.join(state, "vault", "claude");
-  fs.mkdirSync(vault, { recursive: true });
-  fs.writeFileSync(path.join(vault, "credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "fake-access", refreshToken: "fake-refresh", expiresAt: Date.now() + 60_000 } }));
-  fs.writeFileSync(path.join(vault, "account.json"), JSON.stringify({ accountUuid: "fake-account", emailAddress: "fake@example.invalid" }));
+  const folder = path.join(root, "claude-profile");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "fake-access", refreshToken: "fake-refresh", expiresAt: Date.now() + 60_000 } }));
+  fs.writeFileSync(path.join(folder, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "fake-account", emailAddress: "fake@example.invalid" } }));
   // The sides are WSL here and Windows there, as machine.json says: not so on Windows itself.
   if (process.platform !== "win32") {
     // A switch that went through says what to do next, as the switch command does
-    const next = "Conversations open in VS Code and the terminal go on in the new account: send a message in each, then choose Continue, and don't ask again.";
-    // Here the slot changed and the other side failed: the sessions here still need next
+    const next = "New Claude Code sessions open in it. The ones already open stay in their account until you restart them.";
+    // Here the account changed and the other side failed: the sessions here still need next
     const partial = await ask("switch", { profile: "claude" });
     assert.equal(partial.status, 502, "a local switch reports a failed peer result");
     assert.equal(partial.body.next, next);
-    // Already in the slot: nothing changed, nothing to do
+    // Already the current one: nothing changed, nothing to do
     assert.deepEqual(await ask("switch", { profile: "claude", side: "WSL" }), { status: 200, body: { apiVersion: 3, ok: true, detail: "now claude" } });
     assert.equal((await ask("switch", { profile: "claude", side: "Windows" })).status, 502);
     // The Windows side's switch runs powershell.exe from /mnt/c, which only WSL has.
     if (fs.existsSync("/mnt/c")) {
       const powershell = path.join(bin, "powershell.exe");
-      // Already in the slot there: no next
-      fs.writeFileSync(powershell, "#!/bin/sh\necho 'ok           C:/Users/me/.claude  (claude is already in the slot)'\nexit 0\n", { mode: 0o755 });
+      // Already the current one there: no next
+      fs.writeFileSync(powershell, "#!/bin/sh\necho 'ok           C:/Users/me/.config/dotagents/current.json  (claude is already the current one)'\nexit 0\n", { mode: 0o755 });
       assert.deepEqual(await ask("switch", { profile: "claude", side: "Windows" }), { status: 200, body: { apiVersion: 3, ok: true, detail: "Windows: claude" } });
-      // Its slot changed: next, also when the switch there failed after it (a daemon's restart, say)
-      fs.writeFileSync(powershell, "#!/bin/sh\necho 'updated      C:/Users/me/.claude  (now claude)'\nexit 0\n", { mode: 0o755 });
+      // It changed there: next, also when the switch there failed after it
+      fs.writeFileSync(powershell, "#!/bin/sh\necho 'updated      C:/Users/me/.config/dotagents/current.json  (now claude)'\nexit 0\n", { mode: 0o755 });
       assert.deepEqual(await ask("switch", { profile: "claude", side: "Windows" }), { status: 200, body: { apiVersion: 3, ok: true, detail: "Windows: claude", next } });
-      fs.writeFileSync(powershell, "#!/bin/sh\necho 'updated      C:/Users/me/.codex/auth.json  (now claude)'\necho 'dotagents: the daemon did not restart' >&2\nexit 1\n", { mode: 0o755 });
+      fs.writeFileSync(powershell, "#!/bin/sh\necho 'updated      C:/Users/me/.config/dotagents/current.json  (now claude)'\necho 'dotagents: it failed after that' >&2\nexit 1\n", { mode: 0o755 });
       const failed = await ask("switch", { profile: "claude", side: "Windows" });
       assert.deepEqual([failed.status, failed.body.next], [502, next]);
     }

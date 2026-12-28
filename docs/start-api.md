@@ -1,6 +1,6 @@
 # The start API
 
-`dotagents start` serves a local API, which the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) reads: the accounts' usage, state and slots, and a few actions. This page is its contract. The command itself is in [Commands](commands.md#dotagents-start); the code is `surfaces/web/server.ts` (the server) and `core/accounts/snapshot.ts` (`startAnswer`, the data).
+`dotagents start` serves a local API, which the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) reads: the accounts' usage and state, which are the current ones, and a few actions. This page is its contract. The command itself is in [Commands](commands.md#dotagents-start); the code is `surfaces/web/server.ts` (the server) and `core/accounts/snapshot.ts` (`startAnswer`, the data).
 
 ## Reaching it
 
@@ -49,10 +49,10 @@ Top level:
 | `apiVersion` | The format of this answer; `3`. |
 | `version` | The format of the usage data, the same as `usage --json`'s `version` (`2`). |
 | `generatedAt` | When it was read, ISO. |
-| `profiles` | Every profile, Claude's first, then Codex's. Within each provider, the one in this side's slot first, then the one in the other side's slot, then the rest in the order of `profiles.json`. |
+| `profiles` | Every profile, Claude's first, then Codex's. Within each provider, this side's current one first, then the other side's, then the rest in the order of `profiles.json`. |
 | `sides` | The sides of the machine, this one first; one entry when no other side was found by `install`. |
 | `peer` | The other side: `{ "name", "up" }`. Absent without one. When it is not `up` it isn't read at all, and WSL is never started for it. |
-| `slots` | The profile in each side's slot, per provider: `{ "claude": { "<side>": "<profile>" }, "chatgpt": { ... } }`. Both keys are always there; a side with no known profile in its slot, or the other side while it is down, is left out. |
+| `slots` | The current profile of each side, the one new sessions open in there, per provider: `{ "claude": { "<side>": "<profile>" }, "chatgpt": { ... } }` (the name is from when it was the one login in the agent's folder). Both keys are always there; a side with no profile, the other side when its current account is none of this side's, or while it is down, is left out. |
 | `current` | The current account per provider, below. |
 
 A profile:
@@ -61,22 +61,22 @@ A profile:
 |---|---|
 | `name`, `color` | The profile's name and its `#RRGGBB` color. |
 | `provider` | `claude` or `chatgpt`. |
-| `plan` | The plan, or `null` when unknown. Claude: `subscriptionType` in the credentials Claude Code keeps next to the tokens (the slot's `.credentials.json` when the profile's account is there, else its vault's); only that field is read, and it is `null` where the credentials aren't in a file (the macOS keychain). Codex: the plan the live usage recorded, else `chatgpt_plan_type` in the id_token of the saved login. |
+| `plan` | The plan, or `null` when unknown. Claude: `subscriptionType` in the credentials Claude Code keeps next to the tokens (`.credentials.json` in the profile's folder); only that field is read, and it is `null` where the credentials aren't in a file (the macOS keychain). Codex: the plan the live usage recorded, else `chatgpt_plan_type` in the id_token of its login. |
 | `seat` | Claude only, and only when Claude Code keeps it with the login: the seat type of a Team or Enterprise plan (`seatTier` in `.claude.json`, such as `team_standard`), from the same copy as `plan`. Absent otherwise; OpenAI tells none. |
 | `default` | `true` on the profile whose shortcut opens the provider's standard Desktop app on Windows. Absent on other profiles. |
-| `state` | `ok`, `stale` (older than 6 hours), `no-data` (a login is saved, nothing was read yet), `not-signed-in` (no saved login) or `other-account` (the cache is of an earlier sign-in; Claude only). |
+| `state` | `ok`, `stale` (older than 6 hours), `no-data` (signed in, nothing was read yet), `not-signed-in` or `other-account` (the cache is of an earlier sign-in; Claude only). |
 | `fetchedAt` | When the numbers were read, ISO, or `null`. |
 | `windows` | The usage windows, empty when there are no numbers (never 0% made up). Each: `kind` (`session`, `week` or `model-week`, with `model`), `pct`, `resetsAt` (ISO or `null`), `reset` (the reset time has passed), `elapsedPct` (how much of the window has gone by) and `projection` (`{ atResetPct, runsOutAt? }`, `{ from }` while the window is young, or `null`). Codex has `session` and `week` only. |
 | `avatar` | The state for the avatar: the most urgent of `error`, `limit`, `waiting`, `warn`, `ok`, `asleep`. |
 | `working` | A session works on the profile (its avatar hops). Only a Claude profile can have it `true`. |
 | `source` | `cache` (Claude Code's) or `live` (asked of Anthropic, or of `codex app-server`); present with numbers. |
 | `from` | The other side's name, when the numbers came from there (Claude or ChatGPT). |
-| `activity` | `{ working, waiting }`: the profile's running sessions, for a Claude profile whose login Claude Code is using, both sides counted. |
+| `activity` | `{ working, waiting }`: the profile's running sessions, for a Claude profile, both sides counted. |
 | `error` | Why the last live ask failed; the numbers shown are older than it. |
 
 Nothing in the usage answer carries a token, an account id or the ChatGPT user id. `GET /api/sessions` does carry accounts: each session's `accounts` has the Claude account uuid or ChatGPT user id that ran it, and a `label` that may hold an email (`work (me@example.com)`), as `dotagents sessions --json` prints them. That is acceptable for the same reason the rest of the API is: it answers only on `127.0.0.1`, to its own Host, with the token. No token or credential is in it.
 
-`current` is `{ "claude": { "profile", "state" } }` and, only when there is at least one ChatGPT profile, `"chatgpt"` with the same shape. Each provider picks the profile in a slot with the most urgent avatar state. When the states tie, the profile in this side's slot wins. With no profile of the provider in a slot, `profile` is the brand `"dotagents"`, in the most urgent state among all of that provider's profiles (`asleep` with none).
+`current` is `{ "claude": { "profile", "state" } }` and, only when there is at least one ChatGPT profile, `"chatgpt"` with the same shape. Each provider picks, of the current profiles of the two sides, the one with the most urgent avatar state. When the states tie, this side's wins. With none, `profile` is the brand `"dotagents"`, in the most urgent state among all of that provider's profiles (`asleep` with none).
 
 ## Actions
 
@@ -84,7 +84,7 @@ Nothing in the usage answer carries a token, an account id or the ChatGPT user i
 
 | Action | Body | Does | Answers |
 |---|---|---|---|
-| `switch` | `{ "profile": "<name>", "provider"?: "claude" \| "chatgpt", "side"?: "<side>" }` | [`switch`](commands.md#dotagents-switch) to the profile, Claude or Codex alike (its provider picks the slot). Without `side`, on both sides; with this side's name, `--here`; with the other side's name, only there, by running `dotagents switch <name> --here` on it. | 200 `now <name>` (`<side>: <name>` for the other side), with `next` when a slot changed: what to do after it, the line the `switch` command ends with (Claude's open conversations go on once you send a message and choose to continue; Codex sessions already open keep the old account until restarted); 404 `no such profile` or `no such side`; 502 with what failed (on the other side, why that side couldn't), and `next` when this side's slot changed before the other side failed; 409 when the switch itself refuses (the slot holds an account no profile knows, say). |
+| `switch` | `{ "profile": "<name>", "provider"?: "claude" \| "chatgpt", "side"?: "<side>" }` | [`switch`](commands.md#dotagents-switch) to the profile, Claude or Codex alike (each provider has its own current one). Without `side`, on both sides; with this side's name, `--here`; with the other side's name, only there, by running `dotagents switch <name> --here` on it. | 200 `now <name>` (`<side>: <name>` for the other side), with `next` when the current account changed: the line the `switch` command ends with, that new sessions open in it and the ones already open stay in their account until restarted); 404 `no such profile` or `no such side`; 502 with what failed (on the other side, why that side couldn't), and `next` when this side's account changed before the other side failed; 409 when the switch itself refuses (the profile isn't signed in, say). |
 | `desktop` | `{ "profile": "<name>", "provider"?: "claude" \| "chatgpt" }` | Opens the profile's Desktop app (Windows): Claude Desktop for a Claude profile, the ChatGPT app for a ChatGPT one. | 200; 404 `no such profile`; 409 when it can't open. |
 
 `provider` names which profile when a Claude and a ChatGPT profile share the name; without it such a name answers 409 `<name> is both a claude and a chatgpt profile; ...`, and an unknown provider 404 `no such profile`. It is optional otherwise, so a client that never sends it keeps working.

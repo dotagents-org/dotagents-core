@@ -5,8 +5,8 @@
 // opens the normal app.
 //
 // The ChatGPT app runs Codex inside it, with the login in CODEX_HOME: the normal app reads ~/.codex,
-// the slot dotagents switches, so it follows the switch; a profile's own app gets CODEX_HOME in its
-// data folder, where it signs in once, apart from the slot and the vault (tested 2026-11-17).
+// one account's folder, so it stays in the account of that folder; a profile's own app gets CODEX_HOME in its
+// data folder, where it signs in once, apart from the folders of core/accounts (tested 2026-11-17).
 //
 // The shortcut runs a small .vbs launcher, so no console window flashes: it clears
 // CLAUDE_CONFIG_DIR, so the Code tab inside the app uses ~/.claude like every profile, and starts
@@ -77,7 +77,7 @@ export const CHATGPT_DESKTOP: DesktopApp = {
   prefix: "chatgpt",
   exe: () => path.join(localAppData(), "Microsoft", "WindowsApps", "chatgpt-desktop.exe"),
   install: "install it from chatgpt.com/download",
-  // The normal app reads ~/.codex (the slot); a profile's own app, CODEX_HOME in its data folder.
+  // The normal app reads ~/.codex; a profile's own app, CODEX_HOME in its data folder.
   env: (dataDir, isDefault) => (isDefault ? unset("CODEX_HOME") : [`shell.Environment("PROCESS")("CODEX_HOME") = "${q(codexHomeIn(dataDir))}"`]),
   innerDir: codexHomeIn,
   process: "ChatGPT.exe",

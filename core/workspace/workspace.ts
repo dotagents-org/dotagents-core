@@ -12,7 +12,7 @@ import { checkItem, checkWarn, report, section } from "../output/output.ts";
 import { state } from "../state.ts";
 import { AGENT_FILES, ensureExcluded, gitRepoOf, isRepoRoot, removeExcluded, trackedAgentFiles, untrackedAgentFiles } from "./git.ts";
 import { applyMemory, verifyMemory } from "./memory.ts";
-import { configDirs } from "../accounts/profiles.ts";
+import { defaultConfigDir } from "../claude-code.ts";
 import { applySkills, verifySkills, type Skill } from "./skills.ts";
 import type { Installer } from "./thirdparty.ts";
 
@@ -286,8 +286,8 @@ const STANDARD: StandardItem[] = [
   {
     // Every profile's Claude Code keeps its memory of the workspace in .artifacts/memory/.
     title: "Workspace memory",
-    apply: ({ ws }) => applyMemory(ws, configDirs()),
-    verify: ({ ws }) => verifyMemory(ws, configDirs()),
+    apply: ({ ws }) => applyMemory(ws, [defaultConfigDir()]),
+    verify: ({ ws }) => verifyMemory(ws, [defaultConfigDir()]),
   },
 ];
 
