@@ -5,8 +5,8 @@
 //
 // A session still running is deleted only when the caller asks (the user confirmed), ending its
 // Claude Code on this side first. Running means: on this side, its sessions/<pid>.json names it while the process lives; on the other side, whose processes can't be probed from here, dotagents asks
-// that side's dotagents (`sessions --running`), when the caller passes that adapter. Either way a
-// transcript written in the last RECENT_MS counts as running too.
+// that side's dotagents (`sessions --running`), when the caller passes that adapter. When it
+// can't say, a transcript written in the last RECENT_MS counts as running.
 
 import { type CodexDelete, type CodexDir, type RolloutProbe, codexDirs, codexSource } from "./codex-sessions.ts";
 import { type ConfigDir, type ProcessStopper, claudeDirs, claudeSource, projectSlug, runningIds, runningPids, sessionFiles, stopProcess } from "./claude-sessions.ts";

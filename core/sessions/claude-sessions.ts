@@ -6,7 +6,8 @@
 //
 // Running means: on this side, its sessions/<pid>.json names it while the process lives; on the
 // other side, whose processes can't be probed from here, the caller's adapter asks that side's
-// dotagents. Either way a transcript written in the last RECENT_MS counts as running too.
+// dotagents. Only when that side can't say does a transcript written in the last RECENT_MS count as
+// running: a session just closed can be resumed at once.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -17,7 +18,7 @@ import { report } from "../output/output.ts";
 import { state } from "../state.ts";
 import { HEAD_BYTES, clip, inside, parseLine } from "./jsonl.ts";
 import { type PeerRunning } from "./session-peer.ts";
-import { RECENT_MS, type Session } from "./session.ts";
+import { RECENT_MS, type Session, writtenRecently } from "./session.ts";
 import type { SessionSource } from "./session-source.ts";
 
 // A config folder and the side it belongs to. peer: set for the other side's, whose paths have to
@@ -187,7 +188,7 @@ function readSession(cd: ConfigDir, file: string, slug: string, { pids, known }:
     bytes: st.size,
     mtime: st.mtimeMs,
     accounts: info.accounts,
-    running: Boolean(live?.has(id)) || now - st.mtimeMs < RECENT_MS,
+    running: live ? live.has(id) : writtenRecently({ mtime: st.mtimeMs }, now),
     pid: pids?.get(id) ?? null,
     checked: live !== null,
   };
@@ -226,12 +227,12 @@ export const stopProcess: ProcessStopper = (pid) => {
 };
 
 // Deletes a Claude Code session's files, and its project folder when nothing else is left in it.
-// A running session is refused unless evenRunning: then its Claude Code process on this side is
-// ended first, or the session would write its transcript again. One on the other side has only its
-// files deleted. Honors --dry-run; files already gone are left alone, so it can run again.
+// A running session, or one written in the last RECENT_MS, is refused unless evenRunning: then its
+// Claude Code process on this side is ended first, or the session would write its transcript again.
+// One on the other side has only its files deleted. Honors --dry-run; files already gone are left alone, so it can run again.
 export function deleteClaudeSession(s: Session, evenRunning: boolean, stop: ProcessStopper) {
-  if (s.running && !evenRunning) {
-    report("skipped", s.file, "still running; close it first");
+  if ((s.running || writtenRecently(s)) && !evenRunning) {
+    report("skipped", s.file, s.running ? "still running; close it first" : "written in the last 10 minutes; it may still be open");
     return false;
   }
   if (s.running && s.pid !== null) {
@@ -260,8 +261,8 @@ export const claudeSource = ({ dirs, running, peerRunning, fromPeer, stop = stop
   list: ({ under, now }) => listClaudeSessions(dirs(), { under, now, running, peerRunning, fromPeer }),
   delete: (s, evenRunning) => deleteClaudeSession(s, evenRunning, stop),
   // Its processes are asked of, here and (when its dotagents answers) on the other side, and a
-  // session that can't be asked about falls back on the time
-  unsure: () => false,
+  // session that can't be asked about falls back on the time. One just written is asked about too
+  unsure: (s) => writtenRecently(s),
   confirmable: () => true,
   // Its process is closed first on this side; the other side's can't be reached from here
   consequence(askable) {
