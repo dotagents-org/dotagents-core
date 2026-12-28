@@ -112,30 +112,42 @@ const SCREENED: Record<AgentId, Screened> = {
     watch({ dir }, idle) {
       const events = follow(() => eventsFile(dir));
       let transcript: string | undefined;
-      const said = follow(() => transcript);
-      // Whether the last prompt still goes on, and how the last one that ended did
-      let state: { busy: boolean; ended?: Outcome } = { busy: false };
-      let answering = false; // it said something to the last prompt
-      const look = () => {
+      let said = follow(() => transcript);
+      let [busy, answering, interrupted] = [false, false, false]; // answering: it said something to the prompt
+      let ended: Outcome | undefined;
+      // The first look is at what came before, where the last prompt counts; from then on, the first end does,
+      // since the person may have asked something else right after it
+      const look = (from?: number) => {
+        if (ended) return ended;
         for (const event of events()) {
-          transcript ??= event.transcript_path;
-          if (event.hook_event_name === "UserPromptSubmit") [state, answering] = [{ busy: true }, false];
-          else if (!waitsForItsOwn(event)) {
+          // /clear and /resume take the session to another conversation
+          if (event.transcript_path !== transcript) {
+            const file = (transcript = event.transcript_path);
+            said = follow(() => file);
+          }
+          if (event.hook_event_name === "UserPromptSubmit") {
+            busy = true;
+            if (!from) [answering, interrupted] = [false, false];
+          } else if (!waitsForItsOwn(event)) {
+            busy = false;
             const text = typeof event.last_assistant_message === "string" ? event.last_assistant_message : "";
-            state = { busy: false, ended: event.hook_event_name === "StopFailure" ? { error: text || String(event.error_details || event.error || "the turn failed") } : { answer: text } };
+            if (from) return (ended = event.hook_event_name === "StopFailure" ? { error: text || String(event.error_details || event.error || "the turn failed") } : { answer: text });
           }
         }
-        const records = said();
-        // The last prompt's own: a later one was sent after it
-        const last = records.findLastIndex((r) => r.type === "user" && r.promptId && !interruption(r) && typeof r.message?.content === "string");
-        const since = records.slice(last + 1);
-        answering = since.some((r) => r.type === "assistant") || (answering && last < 0);
-        if (state.busy && (since.some(interruption) || (!answering && idle() > IDLE_MS))) state = { busy: false, ended: INTERRUPTED };
-        return state;
+        for (const record of said()) {
+          if (from && Date.parse(record.timestamp) < from) continue;
+          if (interruption(record)) interrupted = true;
+          else if (record.type === "assistant") answering = true;
+          else if (!from && record.type === "user" && record.promptId && typeof record.message?.content === "string") [answering, interrupted] = [false, false];
+        }
+        if (from && busy && (interrupted || (!answering && idle() > IDLE_MS))) ended = INTERRUPTED;
+        return ended;
       };
-      const busy = look().busy && (answering || "unless quiet");
-      state = { busy: false };
-      return { busy, outcome: () => look().ended ?? {} };
+      look();
+      const before = busy && !interrupted && (answering || "unless quiet");
+      const from = Date.now();
+      [busy, answering, interrupted] = [false, false, false];
+      return { busy: before, outcome: () => look(from) ?? {} };
     },
   },
   codex: {
@@ -149,20 +161,26 @@ const SCREENED: Record<AgentId, Screened> = {
       const since = Date.now();
       let rollout = first ? undefined : startedRollout({ id: conversation });
       const events = follow(() => rollout?.file);
-      let state: { busy: boolean; ended?: Outcome } = { busy: false };
-      const look = () => {
+      let busy = false;
+      let ended: Outcome | undefined;
+      // As in Claude Code's: the last state before the task, the first end after it
+      const look = (given: boolean) => {
         rollout ??= startedRollout(first ? { prompt: signature(agent), since } : { id: conversation });
-        for (const { type, payload } of events()) {
+        for (const { type, payload } of ended ? [] : events()) {
           if (type !== "event_msg") continue;
-          if (payload?.type === "task_started") state = { busy: true };
-          else if (payload?.type === "turn_aborted") state = { busy: false, ended: INTERRUPTED };
-          else if (payload?.type === "task_complete") state = { busy: false, ended: payload.last_agent_message ? { answer: payload.last_agent_message } : { error: "the turn ended without an answer" } };
+          if (payload?.type === "task_started") busy = true;
+          else if (payload?.type === "turn_aborted" || payload?.type === "task_complete") {
+            busy = false;
+            if (!given) continue;
+            const answer = payload.last_agent_message;
+            ended = payload.type === "turn_aborted" ? INTERRUPTED : answer ? { answer } : { error: "the turn ended without an answer" };
+            break;
+          }
         }
-        return state;
+        return { ...ended, ...(rollout ? { conversation: rollout.id } : {}) };
       };
-      const { busy } = look();
-      state = { busy: false };
-      return { busy, outcome: () => ({ ...look().ended, ...(rollout ? { conversation: rollout.id } : {}) }) };
+      look(false);
+      return { busy, outcome: () => look(true) };
     },
   },
 };

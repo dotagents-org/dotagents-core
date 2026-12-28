@@ -179,7 +179,21 @@ test("claude: an interrupted turn ends saying so, and a message waits for what t
   assert.equal((await run("wait", id, "--timeout", "0.6")).code, 124, "neither the interruption nor the answer before is this turn's");
   prompted(term, "yours");
   stops(term, { last_assistant_message: "for the message" });
+  prompted(term, "mine again"); // waiting in the queue, it starts at once: the end before it is still the message's
   assert.equal((await run("wait", id)).out, "for the message");
+
+  // /clear took it to another conversation, where an old interruption is not this turn's
+  stops(term, { last_assistant_message: "" });
+  term.typed = "";
+  await run("send", id, "after a clear");
+  await until("Enter", () => term.typed.endsWith("\r"));
+  const other = `${transcript(term)}.other`;
+  const cut = (at: number) => fs.appendFileSync(other, JSON.stringify({ type: "user", timestamp: new Date(at).toISOString(), message: { content: [{ type: "text", text: "[Request interrupted by user]" }] } }) + "\n");
+  cut(Date.now() - 60_000);
+  hook(term, { hook_event_name: "UserPromptSubmit", transcript_path: other });
+  assert.equal((await run("wait", id, "--timeout", "0.6")).code, 124);
+  cut(Date.now());
+  assert.match((await run("wait", id)).err, /the person interrupted it/);
 });
 
 test("codex: its rollout says which conversation it is and when each turn ends", async (t) => {
@@ -210,6 +224,8 @@ test("codex: its rollout says which conversation it is and when each turn ends",
   codex.begins();
   await until("the conversation", () => children(id).some((c) => c.conversation === CODEX_ID));
   codex.completes("found it");
+  codex.begins(); // the person's, from the queue
+  codex.completes("not this");
   assert.equal((await run("wait", id)).out, "found it");
   await run("send", id, "again");
   await until("Enter", () => term.typed.endsWith("\r"));
