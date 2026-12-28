@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "node node_modules/typescript/bin/tsc",
-    "test": "node node_modules/typescript/bin/tsc && node --test \"test/**/*.test.ts\"",
+    "test": "node node_modules/typescript/bin/tsc && node --test --test-timeout=300000 \"test/**/*.test.ts\"",
     "media": "node scripts/media.ts"
   },
   "engines": {

@@ -29,7 +29,18 @@ export function withConfig(t: TestContext, value: string | undefined) {
 
 export function tempWorkspace(t: TestContext, name = "ws") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dotagents-test-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Again for a while: Windows refuses it until the processes that ran there are gone (rmSync's own
+  // maxRetries doesn't cover that)
+  t.after(async () => {
+    for (let left = 50; ; left--) {
+      try {
+        return fs.rmSync(root, { recursive: true, force: true });
+      } catch (err) {
+        if (!left) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+  });
   const ws = path.join(root, name);
   fs.mkdirSync(ws);
   return ws;
