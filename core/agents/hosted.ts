@@ -138,7 +138,7 @@ const SCREENED: Record<AgentId, Screened> = {
           if (from && Date.parse(record.timestamp) < from) continue;
           if (interruption(record)) interrupted = true;
           else if (record.type === "assistant") answering = true;
-          else if (!from && record.type === "user" && record.promptId && typeof record.message?.content === "string") [answering, interrupted] = [false, false];
+          else if (!from && record.type === "user" && record.promptId && record.message?.content?.[0]?.type !== "tool_result") [answering, interrupted] = [false, false];
         }
         if (from && busy && (interrupted || (!answering && idle() > IDLE_MS))) ended = INTERRUPTED;
         return ended;

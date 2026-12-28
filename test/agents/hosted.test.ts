@@ -169,7 +169,10 @@ test("claude: an interrupted turn ends saying so, and a message waits for what t
   await run("send", id, "yours");
   assert.match((await run("wait", id)).err, /busy with what the person asked/);
   clearInterval(spinner);
-  speaks(term); // and may be asking the person something, with the screen still
+  // Interrupted, then asked again with an image, and it may be asking the person something, with the screen still
+  interrupted(term);
+  says(term, [{ type: "image" }, { type: "text", text: "mine" }]);
+  speaks(term);
   await run("send", id, "yours");
   assert.match((await run("wait", id)).err, /busy with what the person asked/);
   assert.equal(term.typed, "");
