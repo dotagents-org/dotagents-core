@@ -29,13 +29,13 @@ export const PROTOCOL = 2;
 export const CAPABILITIES = ["owners", "snapshot-scrollback", "children"];
 
 // What the host says of a session an agent opened (dotagents agent): the session that asked for it, what
-// runs there, how its task is going and, once known, the agent's own id for the conversation.
-export type Child = { parent: string; agent: string; state: "working" | "done" | "error"; conversation?: string };
+// runs there and in which folder, how its task is going and, once known, the agent's own id for the conversation.
+export type Child = { parent: string; agent: string; state: "working" | "done" | "error"; cwd?: string; conversation?: string };
 
 const isText = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 256;
 const asChild = (v: any): Child | undefined => {
   if (!v || !isText(v.parent) || !isText(v.agent) || !["working", "done", "error"].includes(v.state)) return undefined;
-  return { parent: v.parent, agent: v.agent, state: v.state, ...(isText(v.conversation) ? { conversation: v.conversation } : {}) };
+  return { parent: v.parent, agent: v.agent, state: v.state, ...(typeof v.cwd === "string" && v.cwd.length <= 4096 ? { cwd: v.cwd } : {}), ...(isText(v.conversation) ? { conversation: v.conversation } : {}) };
 };
 
 export type PtyProcess = {
@@ -276,7 +276,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     screen.loadAddon(serializer);
     const session: Session = { owner, id: msg.id, child, proc: undefined, screen, serializer, exitCode: null };
     sessions.set(key(owner, msg.id), session);
-    if (child) broadcast(owner, { type: "child", id: msg.id, child }); // before its first output
+    if (child) broadcast(owner, { type: "child", id: msg.id, child, opened: true }); // before its first output
     let proc: PtyProcess;
     try {
       proc = pty.spawn(msg.file, msg.args, { name: "xterm-256color", cols: msg.cols, rows: msg.rows, cwd: msg.cwd, env: msg.env });

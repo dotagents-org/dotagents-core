@@ -50,13 +50,13 @@ The `owner` (up to 256 characters) says whose sessions these are: the sidebar us
 | `{ "type": "output", "id", "data" }` | What the agent printed. |
 | `{ "type": "exit", "id", "exitCode" }` | The agent ended; its screen stays until `kill`. `-1` when the command couldn't start (the reason is on its screen and in `host.log`). |
 | `{ "type": "stopped", "id" }` | The process a `kill` stopped has ended. |
-| `{ "type": "child", "id", "child" }` | A child was opened, or something about it changed; `null` when its session was started again without being one. |
+| `{ "type": "child", "id", "child", "opened"? }` | A child was opened (`opened` is `true`: its process starts now, also again under the same id), or something about it changed; `child` is `null` when its session was started again without being one. |
 | `{ "type": "closed", "id" }` | A child was stopped, by a `kill` of another connection or because its owner's windows are gone. |
 | `{ "type": "snapshot", "sessions": { "<id>": { "screen", "cols", "rows", "running", "exitCode", "child"? } } }` | The owner's screens, serialized with their colors, at the size each was drawn. Output that arrives while a snapshot is taken comes after it, once, never in it and after it both. Snapshots asked for together come back in order. |
 
 ## Children
 
-A session one of the owner's sessions opened (`dotagents agent`), the capability `children`. `child` is `{ "parent", "agent", "state", "conversation"? }`: the id of the session that asked, what runs there (`claude` or `codex`), how the task it was given is going (`working`, `done` or `error`) and the agent's own id for the conversation, once known. A client starts its sessions with `DOTAGENTS_HOST_OWNER` (the owner) and `DOTAGENTS_HOST_SESSION` (the session's id) in their environment, which is how `dotagents agent` knows where to open one.
+A session one of the owner's sessions opened (`dotagents agent`), the capability `children`. `child` is `{ "parent", "agent", "state", "cwd"?, "conversation"? }`: the id of the session that asked, what runs there (`claude` or `codex`), its folder, how the task it was given is going (`working`, `done` or `error`) and the agent's own id for the conversation, once known. A client starts its sessions with `DOTAGENTS_HOST_OWNER` (the owner) and `DOTAGENTS_HOST_SESSION` (the session's id) in their environment, which is how `dotagents agent` knows where to open one.
 
 ## Lifetime
 

@@ -448,7 +448,7 @@ test("a child is told to its owner's windows, now and in a snapshot, and only wh
   a.send(create);
   const child = { parent: "s1", agent: "codex", state: "working" };
   a.send({ ...create, id: "c1", child });
-  assert.deepEqual(await a.next("child"), { type: "child", id: "c1", child });
+  assert.deepEqual(await a.next("child"), { type: "child", id: "c1", child, opened: true });
   a.send({ type: "tell", id: "c1", child: { conversation: "abc", parent: "s9", agent: "x" } });
   assert.deepEqual((await a.next("child")).child, { ...child, conversation: "abc" }, "neither its parent nor its agent changes");
   a.send({ type: "tell", id: "c1", child: { state: "bogus" } });

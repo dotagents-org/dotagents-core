@@ -25,73 +25,144 @@ type Turn = { agent: Agent; dir: string; first: boolean; conversation: string; t
 type Screened = {
   picksId?: boolean; // the agent chooses a new conversation's id itself, and says it later
   args(turn: Turn, resume: boolean): string[];
-  // Called before the task is given; the function it returns says how the turn ended, once it has.
-  watch(turn: Turn): () => Outcome;
+  // Called before the task is given. busy: a turn goes on already, the person's own ("unless quiet": or was
+  // interrupted with no record of it, and then its screen is still); outcome: how the
+  // turn given from now on ended, once it has. idle: for how long its title has said it stopped, in ms.
+  watch(turn: Turn, idle: () => number): { busy: boolean | "unless quiet"; outcome: () => Outcome };
 };
 
-// Claude Code adds the hooks of --settings to the user's; Stop and StopFailure say how a turn ended. The
-// file is written whole beside it, then put in place. On Windows the hook runs in PowerShell.
-const STOP_VARIABLE = "DOTAGENTS_STOP_FILE";
-const STOP_HOOK = isWindows
+const INTERRUPTED: Outcome = { error: "the person interrupted it" };
+
+// The records a file of JSON lines gets, each once: whole lines only, so one being written waits.
+function follow(file: () => string | undefined) {
+  let from = 0;
+  return () => {
+    const records: any[] = [];
+    let fd: number;
+    try {
+      fd = fs.openSync(file() ?? "", "r");
+    } catch {
+      return records; // not there yet
+    }
+    try {
+      const data = Buffer.alloc(Math.max(0, fs.fstatSync(fd).size - from));
+      const read = data.subarray(0, fs.readSync(fd, data, 0, data.length, from));
+      const end = read.lastIndexOf(10) + 1;
+      from += end;
+      for (const line of read.subarray(0, end).toString("utf8").split("\n")) {
+        try {
+          if (line) records.push(JSON.parse(line));
+        } catch {
+          // not a record
+        }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    return records;
+  };
+}
+
+// Claude Code adds the hooks of --settings to the user's. They write down when a prompt starts and how it
+// stops, one line each; an interruption runs no hook, and is only in the transcript. On Windows the hook
+// runs in PowerShell.
+const EVENTS_VARIABLE = "DOTAGENTS_EVENTS_FILE";
+const EVENT_HOOK = isWindows
   ? {
       type: "command",
       shell: "powershell",
-      command: `[Console]::InputEncoding = [Text.Encoding]::UTF8; $next = $env:${STOP_VARIABLE} + '~'; [IO.File]::WriteAllText($next, [Console]::In.ReadToEnd()); Move-Item -Force -LiteralPath $next -Destination $env:${STOP_VARIABLE}; exit 0`,
+      command: `[Console]::InputEncoding = [Text.Encoding]::UTF8; [IO.File]::AppendAllText($env:${EVENTS_VARIABLE}, ([Console]::In.ReadToEnd() -replace '[\\r\\n]+', ' ') + [char]10); exit 0`,
     }
-  : { type: "command", command: `cat > "$${STOP_VARIABLE}~" && mv -f "$${STOP_VARIABLE}~" "$${STOP_VARIABLE}"; exit 0` };
-const stopFile = (dir: string) => path.join(dir, "stop.json");
+  : { type: "command", command: `{ cat; echo; } >> "$${EVENTS_VARIABLE}"; exit 0` };
+const eventsFile = (dir: string) => path.join(dir, "events.jsonl");
+// It goes on by itself when the subagents it left in the background finish, and stops again
+const waitsForItsOwn = (stop: any) => (stop.background_tasks ?? []).some((t: any) => ["subagent", "workflow"].includes(t.type) && t.status === "running");
+const interruption = (record: any) => record.type === "user" && /^\[Request interrupted by user/.test(record.message?.content?.[0]?.text ?? "");
+
+// Interrupted before it says anything, Claude Code puts the prompt back in its box and records nothing: only
+// the terminal's title tells, a spinner while it works and ✳ once it stops. Any other end is on record by then.
+const IDLE_MS = 1500;
+const QUIET_MS = 2000; // its spinner draws several times a second
+function titleWatch() {
+  let [worked, since] = [false, 0];
+  return {
+    read(data: string) {
+      for (const [, title] of data.matchAll(/\x1b\]0;([^\x07\x1b]*)/g)) {
+        if (!title.startsWith("✳")) [worked, since] = [worked || /^[^\w\s]/.test(title), 0];
+        else if (worked) since ||= Date.now();
+      }
+    },
+    idle: () => (since ? Date.now() - since : 0),
+  };
+}
+
+// Codex's rollout is found by this line at the end of the first task: two agents may get the same one.
+const signature = (agent: Agent) => `[dotagents agent ${agent.id}]`;
 
 const SCREENED: Record<AgentId, Screened> = {
   claude: {
     args({ agent, dir, conversation, task }, resume) {
       const settings = path.join(dir, "settings.json");
-      fs.writeFileSync(settings, JSON.stringify({ hooks: { Stop: [{ hooks: [STOP_HOOK] }], StopFailure: [{ hooks: [STOP_HOOK] }] } }));
+      const hook = [{ hooks: [EVENT_HOOK] }];
+      fs.writeFileSync(settings, JSON.stringify({ hooks: { UserPromptSubmit: hook, Stop: hook, StopFailure: hook } }));
       // In plan mode it would end by asking the person to approve the plan, and not answer
       const readOnly = agent.readOnly ? ["--permission-mode", "plan", "--disallowedTools", "ExitPlanMode"] : [];
       return ["--settings", settings, ...readOnly, resume ? "--resume" : "--session-id", conversation, "--", task];
     },
-    watch({ dir }) {
-      fs.rmSync(stopFile(dir), { force: true });
-      return () => {
-        let told: any;
-        try {
-          told = JSON.parse(fs.readFileSync(stopFile(dir), "utf8"));
-        } catch {
-          return {}; // not over yet
+    watch({ dir }, idle) {
+      const events = follow(() => eventsFile(dir));
+      let transcript: string | undefined;
+      const said = follow(() => transcript);
+      // Whether the last prompt still goes on, and how the last one that ended did
+      let state: { busy: boolean; ended?: Outcome } = { busy: false };
+      let answering = false; // it said something to the last prompt
+      const look = () => {
+        for (const event of events()) {
+          transcript ??= event.transcript_path;
+          if (event.hook_event_name === "UserPromptSubmit") [state, answering] = [{ busy: true }, false];
+          else if (!waitsForItsOwn(event)) {
+            const text = typeof event.last_assistant_message === "string" ? event.last_assistant_message : "";
+            state = { busy: false, ended: event.hook_event_name === "StopFailure" ? { error: text || String(event.error_details || event.error || "the turn failed") } : { answer: text } };
+          }
         }
-        // It goes on by itself when the subagents it left in the background finish, and stops again
-        if ((told.background_tasks ?? []).some((t: any) => ["subagent", "workflow"].includes(t.type) && t.status === "running")) return {};
-        const text = typeof told.last_assistant_message === "string" ? told.last_assistant_message : "";
-        return told.hook_event_name === "StopFailure" ? { error: text || String(told.error_details || told.error || "the turn failed") } : { answer: text };
+        const records = said();
+        // The last prompt's own: a later one was sent after it
+        const last = records.findLastIndex((r) => r.type === "user" && r.promptId && !interruption(r) && typeof r.message?.content === "string");
+        const since = records.slice(last + 1);
+        answering = since.some((r) => r.type === "assistant") || (answering && last < 0);
+        if (state.busy && (since.some(interruption) || (!answering && idle() > IDLE_MS))) state = { busy: false, ended: INTERRUPTED };
+        return state;
       };
+      const busy = look().busy && (answering || "unless quiet");
+      state = { busy: false };
+      return { busy, outcome: () => look().ended ?? {} };
     },
   },
-  // Codex's rollout says when a turn is over. A new conversation's is found by its folder and task.
   codex: {
     picksId: true,
-    args: ({ agent, conversation, task }, resume) => [...(resume ? ["resume"] : []), ...(agent.readOnly ? ["-c", "sandbox_mode=read-only", "-c", "approval_policy=never"] : []), ...(resume ? [conversation] : []), "--", task],
-    watch({ agent, first, conversation, task }) {
+    args: ({ agent, conversation, task }, resume) => [
+      ...(resume ? ["resume"] : []),
+      ...(agent.readOnly ? ["-c", "sandbox_mode=read-only", "-c", "approval_policy=never"] : []),
+      ...(resume ? [conversation, "--", task] : ["--", `${task}\n\n${signature(agent)}`]),
+    ],
+    watch({ agent, first, conversation }) {
       const since = Date.now();
       let rollout = first ? undefined : startedRollout({ id: conversation });
-      const from = rollout ? fs.statSync(rollout.file).size : 0;
-      return () => {
-        rollout ??= startedRollout(first ? { cwd: agent.cwd, prompt: task.trim(), since } : { id: conversation });
-        if (!rollout) return {};
-        const outcome: Outcome = { conversation: rollout.id };
-        for (const line of fs.readFileSync(rollout.file).subarray(from).toString("utf8").split("\n")) {
-          if (!line.includes('"task_complete"')) continue;
-          let event: any;
-          try {
-            event = JSON.parse(line);
-          } catch {
-            continue; // being written
-          }
-          if (event.type !== "event_msg" || event.payload?.type !== "task_complete") continue;
-          const answer = event.payload.last_agent_message;
-          return { ...outcome, ...(answer ? { answer } : { error: "the turn ended without an answer" }) };
+      const events = follow(() => rollout?.file);
+      let state: { busy: boolean; ended?: Outcome } = { busy: false };
+      const look = () => {
+        rollout ??= startedRollout(first ? { prompt: signature(agent), since } : { id: conversation });
+        for (const { type, payload } of events()) {
+          if (type !== "event_msg") continue;
+          if (payload?.type === "task_started") state = { busy: true };
+          else if (payload?.type === "turn_aborted") state = { busy: false, ended: INTERRUPTED };
+          else if (payload?.type === "task_complete") state = { busy: false, ended: payload.last_agent_message ? { answer: payload.last_agent_message } : { error: "the turn ended without an answer" } };
         }
-        return outcome;
+        return state;
       };
+      const { busy } = look();
+      state = { busy: false };
+      return { busy, outcome: () => ({ ...look().ended, ...(rollout ? { conversation: rollout.id } : {}) }) };
     },
   },
 };
@@ -149,13 +220,19 @@ export async function hostedTurn(turn: Turn, told: (conversation: string) => voi
   if (!agent.host) return undefined;
   const id = sessionId(agent);
   let ended: string | undefined; // why the session is gone, when it is
+  const title = titleWatch();
+  let drawn = false;
   let snapshot: (sessions: Record<string, any>) => void = () => {};
   const link = await reach(
     agent.host,
     (msg) => {
       if (msg.type === "snapshot") snapshot(msg.sessions);
       if (msg.id !== id) return;
-      if (msg.type === "closed") ended = "its session was closed";
+      if (msg.type === "output") {
+        drawn = true;
+        title.read(msg.data);
+      }
+      else if (msg.type === "closed") ended = "its session was closed";
       else if (msg.type === "child" && !msg.child) ended = "the person restarted its session";
       else if (msg.type === "exit") ended = `${agent.agent} exited with ${msg.exitCode}`;
     },
@@ -176,7 +253,12 @@ export async function hostedTurn(turn: Turn, told: (conversation: string) => voi
     const screened = SCREENED[agent.agent];
     let outcome: () => Outcome;
     if (there?.running) {
-      outcome = screened.watch(turn);
+      const watched = screened.watch(turn, title.idle);
+      // Typed now, it could answer a question on the screen, and the end of their turn would pass for this one's
+      drawn = false;
+      if (watched.busy === "unless quiet") await sleep(QUIET_MS);
+      if (watched.busy === true || drawn) return { error: "it is busy with what the person asked it: send the message again once it is done" };
+      outcome = watched.outcome;
       tell({ state: "working" });
       // As a paste, so its lines are not sent one by one; nothing in it may end the paste
       link.send({ type: "input", id, data: `\x1b[200~${task.replace(/\x1b/g, "").replace(/\r?\n/g, "\r")}\x1b[201~` });
@@ -185,9 +267,9 @@ export async function hostedTurn(turn: Turn, told: (conversation: string) => voi
     } else {
       const file = onPath(agent.agent);
       if (!file || !sessions[agent.host.parent] || Buffer.byteLength(task) > MAX_TASK) return undefined;
-      outcome = screened.watch(turn);
-      const child: Child = { parent: agent.host.parent, agent: agent.agent, state: "working", ...(first && screened.picksId ? {} : { conversation: turn.conversation }) };
-      const env = { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "vscode", [STOP_VARIABLE]: stopFile(turn.dir) };
+      outcome = screened.watch(turn, title.idle).outcome;
+      const child: Child = { parent: agent.host.parent, agent: agent.agent, state: "working", cwd: agent.cwd, ...(first && screened.picksId ? {} : { conversation: turn.conversation }) };
+      const env = { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "vscode", [EVENTS_VARIABLE]: eventsFile(turn.dir) };
       link.send({ type: "create", id, child, file, args: screened.args(turn, !first), cwd: agent.cwd, env, cols: 80, rows: 24, scrollback: 1000 });
     }
     for (let conversation = turn.conversation; ; await sleep(POLL_MS)) {

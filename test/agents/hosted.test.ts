@@ -20,7 +20,9 @@ const until = async <T>(what: string, look: () => T | undefined | false) => {
 };
 
 async function setup(t: TestContext) {
-  const ws = fs.realpathSync(tempWorkspace(t));
+  let close = () => {};
+  t.after(() => close()); // before the folders go: a test that fails leaves turns at work in them
+  const ws = fs.realpathSync.native(tempWorkspace(t)); // native: whole names, where Windows gives short ones
   const root = path.dirname(ws);
   const dir = (name: string) => path.join(root, name);
   const [bin, state, codexHome] = [dir("bin"), dir("state"), dir("codex")];
@@ -37,7 +39,7 @@ async function setup(t: TestContext) {
       term.resize = () => {};
       term.exit = (exitCode: number) => exits.forEach((f) => f({ exitCode }));
       term.kill = () => term.exit(0);
-      term.onData = () => {};
+      term.onData = (f: any) => (term.print = f);
       term.onExit = (f: any) => exits.push(f);
       terminals.push(term);
       return term;
@@ -45,7 +47,7 @@ async function setup(t: TestContext) {
   };
   const socketPath = process.platform === "win32" ? `\\\\.\\pipe\\dotagents-hosted-${process.pid}-${Date.now()}` : path.join(dir("k"), "s");
   const host = await createHost({ pty, socketPath, grace: 5000 });
-  t.after(() => host.close());
+  close = () => host.close();
   writeEndpoint(state, { socket: socketPath, pid: process.pid, protocol: PROTOCOL, version: "0" });
 
   // The window, with the session that asks open in it
@@ -76,8 +78,15 @@ async function setup(t: TestContext) {
   return { ws, state, codexHome, terminals, window, got, run, start, children };
 }
 
-// Claude Code's Stop hook, as the command in the settings writes it
-const stops = (term: any, told: object) => fs.writeFileSync(term.env.DOTAGENTS_STOP_FILE, JSON.stringify({ hook_event_name: "Stop", background_tasks: [], ...told }));
+// Claude Code's hooks, as the command in the settings writes them, and its transcript, which the test keeps
+// beside them
+const transcript = (term: any) => `${term.env.DOTAGENTS_EVENTS_FILE}.transcript`;
+const hook = (term: any, event: object) => fs.appendFileSync(term.env.DOTAGENTS_EVENTS_FILE, JSON.stringify({ transcript_path: transcript(term), ...event }) + "\n");
+const stops = (term: any, told: object) => hook(term, { hook_event_name: "Stop", background_tasks: [], ...told });
+const says = (term: any, content: unknown) => fs.appendFileSync(transcript(term), JSON.stringify({ type: "user", promptId: "p", message: { content } }) + "\n");
+const prompted = (term: any, text: string) => (hook(term, { hook_event_name: "UserPromptSubmit" }), says(term, text));
+const speaks = (term: any) => fs.appendFileSync(transcript(term), JSON.stringify({ type: "assistant", message: { content: [] } }) + "\n");
+const interrupted = (term: any) => says(term, [{ type: "text", text: "[Request interrupted by user]" }]);
 
 test("claude: the task opens a session beside the one that asked, and the next message is typed there", async (t) => {
   const { ws, window, terminals, got, run, start, children } = await setup(t);
@@ -90,8 +99,9 @@ test("claude: the task opens a session beside the one that asked, and the next m
   assert.equal(term.env.DOTAGENTS_SESSION_FILE, undefined, "it is not the session that asked");
   const conversation = term.args[term.args.indexOf("--session-id") + 1];
   await until("the child", () => children(id).length);
-  assert.deepEqual(children(id), [{ parent: "s1", agent: "claude", state: "working", conversation }]);
+  assert.deepEqual(children(id), [{ parent: "s1", agent: "claude", state: "working", cwd: ws, conversation }]);
   assert.ok(JSON.parse(fs.readFileSync(term.args[term.args.indexOf("--settings") + 1], "utf8")).hooks.Stop);
+  prompted(term, task);
 
   // Stopped with a subagent still at work: it goes on by itself, so this is not the answer
   stops(term, { last_assistant_message: "waiting", background_tasks: [{ type: "subagent", status: "running" }] });
@@ -122,34 +132,103 @@ test("claude: the task opens a session beside the one that asked, and the next m
   window.close();
 });
 
+test("claude: an interrupted turn ends saying so, and a message waits for what the person asked", async (t) => {
+  const { run, start } = await setup(t);
+  const { id, term } = await start("claude", "slow");
+  prompted(term, "slow");
+  assert.equal((await run("wait", id, "--timeout", "0.6")).code, 124);
+  interrupted(term);
+  assert.match((await run("wait", id)).err, /the person interrupted it/);
+
+  // Before it says anything there is no record of it, only the title
+  await run("send", id, "early");
+  await until("Enter", () => term.typed.endsWith("\r"));
+  term.typed = "";
+  term.print("\x1b]0;◐ Claude Code\x07");
+  prompted(term, "early");
+  assert.equal((await run("wait", id, "--timeout", "0.6")).code, 124);
+  term.print("\x1b]0;✳ Claude Code\x07");
+  assert.match((await run("wait", id)).err, /the person interrupted it/);
+  // Once it speaks, the title may rest on a question to the person: that is no end
+  await run("send", id, "asks");
+  await until("Enter", () => term.typed.endsWith("\r"));
+  term.typed = "";
+  term.print("\x1b]0;◐ Claude Code\x07");
+  prompted(term, "asks");
+  speaks(term);
+  await wait(600);
+  term.print("\x1b]0;✳ Claude Code\x07");
+  assert.equal((await run("wait", id, "--timeout", "3")).code, 124);
+  stops(term, { last_assistant_message: "asked" });
+  assert.equal((await run("wait", id)).out, "asked");
+
+  term.typed = "";
+  // The person types to it: nothing is typed over that, and its end is not the message's
+  prompted(term, "mine");
+  const spinner = setInterval(() => term.print("*"), 100);
+  await run("send", id, "yours");
+  assert.match((await run("wait", id)).err, /busy with what the person asked/);
+  clearInterval(spinner);
+  speaks(term); // and may be asking the person something, with the screen still
+  await run("send", id, "yours");
+  assert.match((await run("wait", id)).err, /busy with what the person asked/);
+  assert.equal(term.typed, "");
+  stops(term, { last_assistant_message: "for the person" });
+  await run("send", id, "yours");
+  await until("Enter", () => term.typed.endsWith("\r"));
+  assert.equal((await run("wait", id, "--timeout", "0.6")).code, 124, "neither the interruption nor the answer before is this turn's");
+  prompted(term, "yours");
+  stops(term, { last_assistant_message: "for the message" });
+  assert.equal((await run("wait", id)).out, "for the message");
+});
+
 test("codex: its rollout says which conversation it is and when each turn ends", async (t) => {
   const { ws, codexHome, run, start, children } = await setup(t);
-  const { id, term } = await start("codex", "--read-only", "look at it");
-  assert.deepEqual(term.args, ["-c", "sandbox_mode=read-only", "-c", "approval_policy=never", "--", "look at it"]);
+  const { id, term } = await start("codex", "--read-only", "look\r\nat it");
+  const signed = `look\nat it\n\n[dotagents agent ${id}]`; // as Codex keeps it
+  assert.deepEqual(term.args, ["-c", "sandbox_mode=read-only", "-c", "approval_policy=never", "--", signed.replace("look\n", "look\r\n")]);
   const day = path.join(codexHome, "sessions", "2026", "12", "28");
   fs.mkdirSync(day, { recursive: true });
-  const write = (thread: string, prompt: string, cwd = ws) => {
+  const write = (thread: string, prompt: string) => {
     const file = path.join(day, `rollout-2026-12-28T00-00-00-${thread}.jsonl`);
     const now = new Date().toISOString();
     const add = (type: string, payload: object) => fs.appendFileSync(file, JSON.stringify({ timestamp: now, type, payload }) + "\n");
-    add("session_meta", { id: thread, cwd, timestamp: now });
+    add("session_meta", { id: thread, cwd: ws, timestamp: now });
     add("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: prompt }] });
-    return (answer: string | null) => add("event_msg", { type: "task_complete", last_agent_message: answer });
+    return {
+      begins: () => add("event_msg", { type: "task_started" }),
+      aborts: () => add("event_msg", { type: "turn_aborted", reason: "interrupted" }),
+      completes: (answer: string | null) => add("event_msg", { type: "task_complete", last_agent_message: answer }),
+    };
   };
-  // Somebody else's, in the same folder and with the same task elsewhere: neither is this one
-  write(CODEX_ID.replace(/1/g, "9"), "another task")("not me");
-  write(CODEX_ID.replace(/1/g, "8"), "look at it", path.dirname(ws))("nor me");
+  // Another agent given the same task in the same folder, and the person's own: neither is this one
+  write(CODEX_ID.replace(/1/g, "9"), signed.replace(id, "00000000")).completes("not me");
+  write(CODEX_ID.replace(/1/g, "8"), "look\nat it").completes("nor me");
   await wait(600);
   assert.ok(children(id).every((c) => !c.conversation));
-  const complete = write(CODEX_ID, "look at it");
+  const codex = write(CODEX_ID, signed);
+  codex.begins();
   await until("the conversation", () => children(id).some((c) => c.conversation === CODEX_ID));
-  complete("found it");
+  codex.completes("found it");
   assert.equal((await run("wait", id)).out, "found it");
   await run("send", id, "again");
   await until("Enter", () => term.typed.endsWith("\r"));
   assert.equal((await run("wait", id, "--timeout", "0.6")).code, 124, "the end of the turn before is not this one's");
-  complete(null);
+  codex.begins();
+  codex.completes(null);
   assert.match((await run("wait", id)).err, /ended without an answer/);
+
+  codex.begins(); // the person's
+  const typed = term.typed;
+  await run("send", id, "over it");
+  assert.match((await run("wait", id)).err, /busy with what the person asked/);
+  assert.equal(term.typed, typed);
+  codex.aborts();
+  await run("send", id, "now");
+  await until("Enter", () => term.typed.length > typed.length && term.typed.endsWith("\r"));
+  codex.begins();
+  codex.aborts();
+  assert.match((await run("wait", id)).err, /the person interrupted it/);
 });
 
 test("closing the session that asked closes its children, and their turns say so", async (t) => {

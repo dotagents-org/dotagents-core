@@ -436,7 +436,7 @@ One agent, or you, hands a task to another, Claude Code or Codex, and reads its 
 - **`stop`** ends a working agent and every process under it, and closes its session in the sidebar, also when it is done. It can still be sent a message afterwards, which opens its conversation again.
 - **`list`** shows the agents started in this folder, or everywhere with `--all`: `working`, `done`, `error` or `stopped`.
 
-In the sidebar, closing a session closes the agents it opened; their conversations stay in Recent. An agent whose session you restart is yours from then on: `wait` ends with an error that says so, and `send` is refused.
+In the sidebar, closing a session closes the agents it opened; their conversations stay in Recent. When you interrupt an agent, its turn ends with an error that says so. While it works on something you typed to it, `send` ends with an error instead of typing over it; text you left in its box is sent along with the message. An agent whose session you restart is yours from then on: `wait` ends with an error that says so, and `send` is refused.
 
 An agent started this way can't start, message or stop others. There is no limit on how many you start, nor on their usage. Tasks and answers stay in `<state>/agents/<id>/`, on this side of the machine.
 
