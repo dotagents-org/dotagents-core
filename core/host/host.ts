@@ -3,8 +3,10 @@
 // while VS Code reloads and a view picks its screen up again afterwards. One runs per side of the
 // machine, for every window: each client names its owner (a window, or a workspace) in its greeting,
 // and sees only that owner's sessions. An owner with no client for the grace period (its window was
-// closed, not reloaded) has its agents stopped; with no session and no client left, the host exits.
-// A session may be a child, one an agent opened with `dotagents agent`: the windows are told of it.
+// closed, not reloaded) keeps the agents that work, or wait for an answer, and those idle for less than
+// an hour; the rest stop. With no session and no client left, the host exits.
+// A session may be a child, one an agent opened with `dotagents agent`: the windows are told of it, and
+// its parent stays while it does.
 //
 // Clients talk to it over a socket, in lines of JSON; docs/host-protocol.md is the contract.
 
@@ -15,6 +17,13 @@ import os from "node:os";
 import path from "node:path";
 
 export const GRACE = 60 * 1000;
+export const IDLE = 60 * 60 * 1000; // how long an idle agent is kept once its owner has no client
+
+// Claude Code and Codex say what they are doing in OSC 7501 (the Program Status Protocol). Claude Code
+// does so only when the terminal answers its probe, "?", with what it understands.
+const STATUS = 7501;
+const STATUS_ANSWER = `\x1b]${STATUS};?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\`;
+const BUSY = ["working", "blocked"];
 const LOCK_WAIT = 10 * 1000; // how long a host may take to start, and so how old a start left behind is
 
 // A terminal's size, as a client sends it: whole columns and rows, within what a screen can be
@@ -55,10 +64,12 @@ type Screen = {
   resize(cols: number, rows: number): void;
   dispose(): void;
   loadAddon(addon: unknown): void;
+  parser: { registerOscHandler(ident: number, handler: (data: string) => boolean): unknown };
 };
 // proc is the running agent's terminal; ended, the terminal of one that exited, still killed when its
-// session closes: on Windows ConPTY holds on to it until then.
-type Session = { owner: string; id: string; child?: Child; proc: PtyProcess | undefined; ended?: PtyProcess; screen: Screen; serializer: { serialize(options?: { scrollback?: number }): string }; exitCode: number | null };
+// session closes: on Windows ConPTY holds on to it until then. state is what the agent last said it is
+// doing, and since when; undefined when it never did (a shell).
+type Session = { owner: string; id: string; child?: Child; proc: PtyProcess | undefined; ended?: PtyProcess; screen: Screen; serializer: { serialize(options?: { scrollback?: number }): string }; exitCode: number | null; state?: { name: string; since: number } };
 export type Message = { type: string; [key: string]: any };
 export type Channel = { send(msg: object): void; close(): void; destroy(): void };
 // owner is set by the greeting; until then the client can do nothing else. While snapshots are being
@@ -221,7 +232,7 @@ async function listen(server: net.Server, socketPath: string) {
 }
 
 // `closing` runs while the host still answers, so no other one can start and be undone by it (host.json)
-export async function createHost({ pty, socketPath, version = "0.0.0", grace = GRACE, closing = () => {}, onExit = () => {}, log = () => {} }: { pty: Pty; socketPath: string; version?: string; grace?: number; closing?: () => void; onExit?: () => void; log?: Log }) {
+export async function createHost({ pty, socketPath, version = "0.0.0", grace = GRACE, idleLimit = IDLE, closing = () => {}, onExit = () => {}, log = () => {} }: { pty: Pty; socketPath: string; version?: string; grace?: number; idleLimit?: number; closing?: () => void; onExit?: () => void; log?: Log }) {
   const { Terminal } = require("@xterm/headless");
   const { SerializeAddon } = require("@xterm/addon-serialize");
   const sessions = new Map<string, Session>(); // by owner and id
@@ -277,6 +288,13 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     const session: Session = { owner, id: msg.id, child, proc: undefined, screen, serializer, exitCode: null };
     sessions.set(key(owner, msg.id), session);
     if (child) broadcast(owner, { type: "child", id: msg.id, child, opened: true }); // before its first output
+    screen.parser.registerOscHandler(STATUS, (data) => {
+      if (data === "?") session.proc?.write(STATUS_ANSWER);
+      // With an id it is about one background task; the agent's own state, with none, counts them all
+      const name = /(?:^|:)id=/.test(data) ? undefined : /(?:^|:)state=(\w+)/.exec(data)?.[1];
+      if (name && name !== session.state?.name) session.state = { name, since: Date.now() };
+      return true;
+    });
     let proc: PtyProcess;
     try {
       proc = pty.spawn(msg.file, msg.args, { name: "xterm-256color", cols: msg.cols, rows: msg.rows, cwd: msg.cwd, env: msg.env });
@@ -387,20 +405,31 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     }
   }
 
-  // An owner with no client left keeps its agents for the grace period, then they stop; the host itself
-  // ends once nothing runs and nobody is connected.
+  // Whether an agent goes on with no client: while it works or waits for an answer, and for the idle
+  // limit after that, counted from when its owner left if that came later. One that never said what it
+  // is doing, or that ended, doesn't.
+  function keeps(session: Session, leftAt: number) {
+    if (!session.proc || !session.state) return false;
+    return BUSY.includes(session.state.name) || Date.now() - Math.max(session.state.since, leftAt) < idleLimit;
+  }
+
+  // An owner with no window left is looked at once every grace period, until one comes back or none
+  // of its agents is left; the host itself ends once nothing runs and nobody is connected.
   function left({ owner, watch }: Client) {
     if (closed) return;
     if (owner && !watch && !ownersClients(owner).some((c) => !c.watch)) {
+      const leftAt = Date.now();
+      const look = () => {
+        const own = [...sessions.values()].filter((s) => s.owner === owner);
+        const kept = own.filter((s) => keeps(s, leftAt));
+        for (const s of kept) kept.push(...own.filter((p) => p.id === s.child?.parent && !kept.includes(p))); // and its parent's, in turn
+        for (const s of own) if (!kept.includes(s)) closeSession(owner, s.id);
+        if (kept.length) timers.set(owner, setTimeout(look, grace));
+        else timers.delete(owner);
+        idle();
+      };
       clearTimeout(timers.get(owner));
-      timers.set(
-        owner,
-        setTimeout(() => {
-          timers.delete(owner);
-          for (const s of [...sessions.values()]) if (s.owner === owner) closeSession(owner, s.id);
-          idle();
-        }, grace),
-      );
+      timers.set(owner, setTimeout(look, grace));
     }
     idle();
   }

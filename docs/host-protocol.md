@@ -61,7 +61,8 @@ A session one of the owner's sessions opened (`dotagents agent`), the capability
 ## Lifetime
 
 - A window reload closes its connection and opens a new one with the same owner: the agents keep running, and a `snapshot` brings their screens back.
-- An owner with no connection but the ones that watch for a minute (its window was closed, not reloaded) has its agents stopped.
+- An owner with no connection but the ones that watch (its window was closed, not reloaded) keeps the agents that are working, background tasks included, or waiting for an answer. An idle one is stopped after an hour, counted from the end of its turn or from the window closing, whichever came later. One that never said what it is doing (a shell) is stopped after a minute. The parent of a child that stays, stays too.
+- What an agent is doing comes from the agent itself, through the terminal: OSC 7501, which Codex always writes and Claude Code writes once the host answers its probe. A client has nothing to do with it.
 - With no session and no connection left for a minute, the host stops and takes `host.json` away.
 - What the host does, and why a session couldn't start, goes to `host.log` ([logs](logs.md)).
 

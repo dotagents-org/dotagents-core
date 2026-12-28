@@ -80,6 +80,7 @@ What changed for someone who updates a clone. The format follows [Keep a Changel
 
 ### Changed
 
+- **Closing the VS Code window no longer stops an agent at work.** `dotagents host` keeps the agents that are working, background tasks included, or waiting for an answer. An idle one stops after an hour with no window, and a plain shell after a minute, as before.
 - **`doctor` points to Codex's install page,** as it does for Claude Code, instead of `npm install -g @openai/codex`.
 - **A ChatGPT profile's provider is `chatgpt`, the account's name, where it was `codex`, the tool's:** `profile add --provider chatgpt`, the `provider` in `profiles.json` and the usage records, and the `chatgpt` keys of `slots` and `current` in the start API. Codex itself, its folder and its sessions keep their name. `usage --json` is `version` 2 for it (a ChatGPT profile's `provider` is `chatgpt`), `profiles.json` is `version` 3 when it holds a ChatGPT profile (an older build stops on it and says to update, instead of calling the folder invalid), and the start API is `apiVersion` 3, so a sidebar of version 2 and a server of 3 refuse each other instead of hiding the ChatGPT accounts.
 - **ChatGPT's usage from the other side too, as Claude's.** `usage`, `start` and the sidebar show the other side's reading of a ChatGPT account when it is newer, matched by the ChatGPT user even when the profile is named otherwise there, and find the other side's slot in the folder its ChatGPT profiles use (its `CODEX_HOME`), not always `~/.codex`.

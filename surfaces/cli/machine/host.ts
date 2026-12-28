@@ -17,7 +17,7 @@ export const host: Command = {
   name: "host",
   usage: "",
   summary: "run the agents' terminals for the dotagents sidebar, one host per side",
-  more: ["the sidebar starts it; the agents outlive a window reload;", "a window's agents stop a minute after it closes, and the host when none is left;", "its socket is in host.json; what it does goes to host.log"],
+  more: ["the sidebar starts it; the agents outlive a window reload;", "with its window closed, an agent stops after an hour idle, and the host when none is left;", "its socket is in host.json; what it does goes to host.log"],
   group: "Machine",
   async run() {
     const socket = hostSocket();

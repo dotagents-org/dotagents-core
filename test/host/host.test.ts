@@ -308,6 +308,83 @@ test("a client that comes back within the grace period keeps its agents", async 
   b.channel.close();
 });
 
+const status = (state: string) => `\x1b]7501;state=${state}:app=claude-code\x1b\\`;
+
+test("the host answers an agent that asks whether its status is understood", async () => {
+  const pty = fakePty();
+  const h = await createHost({ pty, socketPath: testSocket(tmp()) });
+  const a = await client(h.socketPath);
+  a.send(create);
+  await wait(30);
+  pty.spawned[0].emit("\x1b]7501;?\x1b\\");
+  await wait(30);
+  assert.deepEqual(pty.spawned[0].written, ["\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\"]);
+  a.channel.close();
+});
+
+test("with no window, an agent that works or waits for an answer goes on; an idle one stops after the limit, a shell after the grace", async () => {
+  const pty = fakePty();
+  let exited = false;
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 50, idleLimit: 600, onExit: () => (exited = true) });
+  const a = await client(h.socketPath);
+  for (const id of ["working", "blocked", "done", "shell"]) a.send({ ...create, id });
+  await wait(30);
+  const [working, blocked, done, shell] = pty.spawned;
+  working.emit(status("working") + "\x1b]7501;state=clear:id=task1\x1b\\"); // one of its background tasks ended
+  blocked.emit(status("blocked:kind=permission"));
+  done.emit(status("working") + status("done"));
+  await wait(30);
+  a.channel.close();
+  await wait(300);
+  assert.deepEqual([working, blocked, done, shell].map((p) => p.killed), [false, false, false, true]);
+  await wait(600);
+  assert.deepEqual([working, blocked, done].map((p) => p.killed), [false, false, true]);
+  // The turn ends with nobody there: the limit counts from its end
+  working.emit(status("done"));
+  blocked.emit(status("failed"));
+  await wait(300);
+  assert.deepEqual([working.killed, blocked.killed, exited], [false, false, false]);
+  await wait(700);
+  assert.deepEqual([working.killed, blocked.killed, exited], [true, true, true]);
+});
+
+test("the parent of a child still at work is kept with it, and goes once the child is idle", async () => {
+  const pty = fakePty();
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 50, idleLimit: 300 });
+  const a = await client(h.socketPath);
+  a.send({ ...create, id: "mother" });
+  a.send({ ...create, id: "child", child: { parent: "mother", agent: "x", state: "working" } });
+  await wait(30);
+  const [mother, child] = pty.spawned;
+  mother.emit(status("done"));
+  child.emit(status("working"));
+  await wait(30);
+  a.channel.close();
+  await wait(600);
+  assert.deepEqual([mother.killed, child.killed], [false, false]);
+  child.emit(status("done"));
+  await wait(600);
+  assert.deepEqual([mother.killed, child.killed], [true, true]);
+});
+
+test("an agent idle since long before its window closed is kept for the whole limit, and a window that comes back stops the count", async () => {
+  const pty = fakePty();
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 50, idleLimit: 400 });
+  const a = await client(h.socketPath);
+  a.send(create);
+  await wait(30);
+  pty.spawned[0].emit(status("idle"));
+  await wait(500);
+  assert.equal(pty.spawned[0].killed, false, "with a window, time stops nothing");
+  a.channel.close();
+  await wait(200);
+  assert.equal(pty.spawned[0].killed, false);
+  const b = await client(h.socketPath);
+  await wait(500);
+  assert.equal(pty.spawned[0].killed, false);
+  b.channel.close();
+});
+
 test("a second host on the same socket gives way to the first", async () => {
   const socketPath = testSocket(tmp());
   const first = await createHost({ pty: fakePty(), socketPath, grace: 1000 });
