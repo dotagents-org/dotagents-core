@@ -45,7 +45,7 @@ jobs:
         run: |
           home="$RUNNER_TEMP/home"
           mkdir -p "$home"
-          export HOME="$home" USERPROFILE="$home"
+          export HOME="$home" USERPROFILE="$home" DOTAGENTS_STATE_DIR="$RUNNER_TEMP/profiles-state" # a home the later steps do not use
           dotagents profile add work --default
           dotagents profile add personal --dry-run
           dotagents profile add personal
