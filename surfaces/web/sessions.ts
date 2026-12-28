@@ -67,8 +67,10 @@ export const archiveSession = (run: SessionRunner = childRunner) => (body: unkno
   return isAction(args) ? args : run("archive", { ...args, under });
 };
 
-// POST /api/sessions/delete { id, agent, side? }
+// POST /api/sessions/delete { id, agent, side?, confirmed? }; confirmed: a person was asked and said yes
 export const removeSession = (run: SessionRunner = childRunner) => (body: unknown): Promise<Action> | Action => {
   const args = session(body);
-  return isAction(args) ? args : run("delete", args);
+  if (isAction(args)) return args;
+  const { confirmed = false } = body as { confirmed?: unknown };
+  return typeof confirmed === "boolean" ? run("delete", { ...args, confirmed }) : refuse(400, "confirmed is true or false");
 };

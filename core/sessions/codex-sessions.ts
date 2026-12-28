@@ -320,7 +320,7 @@ export const codexDelete: CodexDelete = (id, peer, origin) => {
 
 // A Codex conversation, through Codex, which deletes its subagents' rollouts and its own records too.
 // Where dotagents can see the processes (Linux, WSL), one that is open is never deleted, and looked
-// at again right before. Where it can't (the other side, Windows), whether Codex still has it open is
+// at again right before; one just written needs a person's confirmation. Where it can't (the other side, Windows), whether Codex still has it open is
 // unknown: only a person's confirmation (evenRunning, which --yes never gives) lets it go, since the
 // delete may reach the thread a running Codex owns.
 export function deleteCodexSession(s: Session, evenRunning: boolean, codex: CodexDelete, probe?: RolloutProbe) {
@@ -340,8 +340,12 @@ export function deleteCodexSession(s: Session, evenRunning: boolean, codex: Code
     return false;
   }
   // The conversation this very command runs in is never one to delete, whatever else is known
-  if (process.env.CODEX_THREAD_ID === s.id || now.rolloutOpen || (now.checked && (now.running || writtenRecently(now)))) {
+  if (process.env.CODEX_THREAD_ID === s.id || now.rolloutOpen || (now.checked && now.running)) {
     report("skipped", s.file, "still running; close it first");
+    return false;
+  }
+  if (now.checked && writtenRecently(now) && !evenRunning) {
+    report("skipped", s.file, "written in the last 10 minutes; it may still be open");
     return false;
   }
   if (!now.checked && !evenRunning) {
@@ -364,8 +368,8 @@ export const codexSource = ({ dirs, fromPeer, delete: del = codexDelete, probe }
   delete: (s, evenRunning) => deleteCodexSession(s, evenRunning, del, probe),
   // Told only where the processes can be seen (this side, on Linux and WSL); one just written is kept too
   unsure: (s) => !s.checked || writtenRecently(s),
-  // One seen open is never deleted: only a person's word lets go one that can't be seen at all
-  confirmable: (s) => !s.checked && !s.rolloutOpen,
+  // One seen open is never deleted: a person's word lets go one just written, or that can't be seen at all
+  confirmable: (s) => !s.rolloutOpen && !(s.checked && s.running),
   consequence: (askable) => (askable.length ? "Codex is not closed: codex delete may reach a conversation it still has open, so close it first" : ""),
   uncheckedNotice: (side) => ({
     message: `can't see which Codex conversations are open on ${side}`,

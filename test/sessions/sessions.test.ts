@@ -517,9 +517,8 @@ test("sessions rm --yes deletes the idle ones and keeps the running ones, saying
   assert.ok(!fs.existsSync(idleFile), "the idle Claude Code session goes");
   assert.ok(fs.existsSync(busyFile) && fs.existsSync(codex.main), "one just written stays, with or without --yes");
   assert.match(out, /22222222 may still be open; confirm in a terminal to delete it/);
-  // Where the processes can be seen (Linux: /proc), one just written is never offered, even in a terminal;
-  // elsewhere whether Codex has it open is unknown, so only a person's confirmation would let it go
-  if (process.platform === "linux") assert.match(out, /019a0000 may still be open; close it first/, "a Codex conversation just written is never offered, even in a terminal");
+  // Only a person's confirmation lets one go that was just written, or that can't be seen
+  if (process.platform === "linux") assert.match(out, /019a0000 may still be open; confirm in a terminal to delete it/);
   else assert.match(out, /019a0000 is still running; confirm in a terminal to delete it/);
 });
 
@@ -534,9 +533,10 @@ test("each agent's source says what its sessions need before a deletion", () => 
   assert.equal(claude.consequence([of({ pid: 1 })]), "Claude Code is closed first");
   assert.match(claude.consequence([of({ pid: 1 }), of({})]), /first on this side, and on the other only its files go/);
   assert.match(claude.consequence([of({})]), /on the other side can't be closed from here/);
-  // Codex: unsure where its processes can't be seen; seen open, or seen at all, no word lets it go
+  // Codex: unsure where its processes can't be seen; seen open, no word lets it go
   assert.deepEqual([codex.unsure(of({ checked: false })), codex.confirmable(of({ checked: false }))], [true, true]);
-  assert.deepEqual([codex.unsure(of({})), codex.confirmable(of({}))], [false, false]);
+  assert.deepEqual([codex.unsure(of({})), codex.confirmable(of({ running: true }))], [false, false]);
+  assert.deepEqual([codex.unsure(of({ mtime: Date.now() })), codex.confirmable(of({ mtime: Date.now() }))], [true, true], "closed a moment ago");
   assert.equal(codex.confirmable(of({ checked: false, rolloutOpen: true })), false);
   assert.equal(codex.consequence([]), "");
   assert.match(codex.consequence([of({})]), /^Codex is not closed/);
