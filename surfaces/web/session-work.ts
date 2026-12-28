@@ -30,7 +30,7 @@ const isAction = (value: unknown): value is Action => typeof value === "object" 
 // The session the args name. The same conversation on both sides is ambiguous until a side says
 // which; more than one of one side is the same conversation twice, and the newest does.
 function named({ id, agent, side }: SessionArgs, options: ListOptions): Session | Action {
-  const found = listSessions({ ...options, agent }).filter((s) => s.id.toLowerCase() === id!.toLowerCase());
+  const found = listSessions({ ...options, agent, id });
   const sides = [...new Set(found.map((s) => s.side))];
   if (!found.length || (side && !sides.includes(side))) return refuse(404, "no such session");
   if (!side && sides.length > 1) return refuse(409, `${found[0].id.slice(0, 8)} is on both sides (${sides.join(", ")}); say which with "side"`);

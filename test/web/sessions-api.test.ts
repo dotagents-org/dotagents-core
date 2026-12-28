@@ -200,6 +200,19 @@ test("a Codex session written a minute ago is refused too, and Codex's delete is
   assert.ok(fs.existsSync(s.rollout));
 });
 
+test("archive and delete read only the transcript they were asked for", async (t) => {
+  const s = await setup(t);
+  const read = fs.readFileSync;
+  const opened: string[] = [];
+  t.mock.method(fs, "readFileSync", ((file: fs.PathOrFileDescriptor, ...rest: []) => {
+    if (String(file).endsWith(".jsonl")) opened.push(path.basename(String(file), ".jsonl"));
+    return read(file, ...rest);
+  }) as typeof fs.readFileSync);
+  assert.equal((await s.call("POST", "sessions/archive", { id: CLAUDE_OLD.toUpperCase(), agent: "claude", under: s.ws })).status, 200);
+  assert.equal((await s.call("POST", "sessions/delete", { id: CLAUDE_OLD, agent: "claude" })).status, 200);
+  assert.deepEqual([...new Set(opened)], [CLAUDE_OLD]);
+});
+
 // The other side's Claude Code folder, as the list reaches it: a ConfigDir with a peer, whose
 // sessions carry the other side's own paths.
 function otherSide(s: Awaited<ReturnType<typeof setup>>, id: string, age = HOUR) {

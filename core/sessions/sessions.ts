@@ -21,8 +21,8 @@ export const configDirs = (): ConfigDir[] => claudeDirs(thisSide);
 
 // peerRunning: how to ask the other side; without it, its sessions count as running only by RECENT_MS.
 // codex: the Codex folders to read; by default both sides', unless dirs names the Claude ones (a test).
-// agent: only that agent's sessions, the other's files never read.
-export type ListOptions = { dirs?: ConfigDir[]; codex?: CodexDir[]; agent?: Session["agent"]; under?: string; now?: number; running?: ProcessProbe; peerRunning?: PeerRunning; warn?: (message: string) => void };
+// agent: only that agent's sessions, the other's files never read. id: only that session, in any case.
+export type ListOptions = { dirs?: ConfigDir[]; codex?: CodexDir[]; agent?: Session["agent"]; id?: string; under?: string; now?: number; running?: ProcessProbe; peerRunning?: PeerRunning; warn?: (message: string) => void };
 
 export type DeleteOptions = { evenRunning?: boolean; stop?: ProcessStopper; codex?: CodexDelete; probe?: RolloutProbe };
 
@@ -40,9 +40,9 @@ export const sessionSource = (agent: Session["agent"]): SessionSource => sources
 
 // Every session of the config folders, newest first; under: only those started inside that folder.
 export function listSessions(options: ListOptions = {}): Session[] {
-  const { agent, under, now = Date.now() } = options;
+  const { agent, id, under, now = Date.now() } = options;
   // Codex first, as the ties of the sort have always come out
-  const list = [...sources(options)].reverse().filter((source) => !agent || source.agent === agent).flatMap((source) => source.list({ under, now }));
+  const list = [...sources(options)].reverse().filter((source) => !agent || source.agent === agent).flatMap((source) => source.list({ under, id, now })).filter((s) => !id || s.id.toLowerCase() === id.toLowerCase());
   // By the last activity the transcript records: a session that closes writes a few records late
   // (its title, its cost), so the file's time is not when the work stopped.
   const last = (s: Session) => (s.ended && Date.parse(s.ended)) || s.mtime;
