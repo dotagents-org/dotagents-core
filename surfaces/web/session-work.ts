@@ -22,7 +22,7 @@ export type SessionsOptions = { list?: ListOptions; labels?: () => Map<string, s
 
 // What a route asks for, already validated by sessions.ts.
 export type SessionOp = "list" | "archive" | "delete";
-export type SessionArgs = { under?: string; id?: string; agent?: Session["agent"]; side?: string };
+export type SessionArgs = { under?: string; id?: string; agent?: Session["agent"]; side?: string; confirmed?: boolean };
 
 const refuse = (status: number, detail: string): Action => ({ status, body: { ok: false, detail } });
 const isAction = (value: unknown): value is Action => typeof value === "object" && value !== null && "status" in value;
@@ -59,14 +59,16 @@ async function archive(args: SessionArgs, { list: options }: SessionsOptions): P
   }
 }
 
-// `sessions rm --yes`: a running session is refused for the reason the command gives, and never
-// deleted, since nobody is asked here.
+// `sessions rm --yes`, or, with confirmed, what the command does once a person said yes: a session
+// only possibly open goes. One seen running is refused either way; its process is never ended here.
 function remove(args: SessionArgs, { list: options, delete: del }: SessionsOptions): Action {
   const s = named(args, { peerRunning, ...options });
   if (isAction(s)) return s;
-  const { doomed, refused } = classifyForRm([s]);
-  if (!doomed.length) return refuse(409, `${keptBecause(s)}; ${refused.length ? "close it first" : "confirm in a terminal to delete it"}`);
-  return deleteSession(s, del) ? { status: 200, body: { ok: true, detail: `deleted ${s.id}` } } : refuse(409, `${s.id.slice(0, 8)} was not deleted`);
+  const { doomed, askable, refused } = classifyForRm([s]);
+  const seenRunning = s.running && s.checked;
+  const evenRunning = args.confirmed === true && askable.length > 0 && !seenRunning;
+  if (!doomed.length && !evenRunning) return refuse(409, `${keptBecause(s)}; ${refused.length || (args.confirmed && seenRunning) ? "close it first" : "confirm in a terminal to delete it"}`);
+  return deleteSession(s, { ...del, evenRunning }) ? { status: 200, body: { ok: true, detail: `deleted ${s.id}` } } : refuse(409, `${s.id.slice(0, 8)} was not deleted`);
 }
 
 export async function perform(op: SessionOp, args: SessionArgs, options: SessionsOptions = {}): Promise<Action> {
