@@ -102,7 +102,7 @@ The agent files live next to the repositories, never inside them. `new` clones s
 
 ### Several accounts, one view
 
-A profile is one Claude account, for Claude Code, or one ChatGPT account, for Codex. One profile of each provider uses the agent's own folder (`~/.claude`, `~/.codex`) and each other one has its own (`~/.claude-<name>`, `~/.codex-<name>`), with the conversations, the skills and the configuration shared, so history is the same whichever is in use. `switch` chooses the account new sessions open in, on one side of the machine or both; the sessions already open stay in theirs. `usage` and the sidebar show what each account has used, asked of Anthropic or OpenAI. On Windows, each profile also gets its own Desktop app.
+A profile is one Claude account, for Claude Code, or one ChatGPT account, for Codex. One profile of each provider uses the agent's own folder (`~/.claude`, `~/.codex`) and each other one has its own (`~/.dotagents/accounts/<name>/`), with the conversations, the skills and the configuration shared, so history is the same whichever is in use. `switch` chooses the account new sessions open in, on one side of the machine or both; the sessions already open stay in theirs. `usage` and the sidebar show what each account has used, asked of Anthropic or OpenAI. On Windows, each profile also gets its own Desktop app.
 
 One account is enough: everything works the same with a single profile. More than one is for a person who holds several seats in their own name, under each provider's terms; see [Several accounts and the providers' terms](docs/security.md#several-accounts-and-the-providers-terms).
 

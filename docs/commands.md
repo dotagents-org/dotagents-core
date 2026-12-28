@@ -98,7 +98,7 @@ dotagents profile add personal           # a second account
 dotagents profile add personal --color '#376B80'
 ```
 
-A profile represents one account the person holds, signed in in a folder of its own (ADR 0010). The first one of each provider uses the folder its agent uses by itself, `~/.claude` or `~/.codex` (`$CODEX_HOME` when you set one), and each other gets `~/.claude-<name>` or `~/.codex-<name>`. Two profiles of the same provider can't hold the same account.
+A profile represents one account the person holds, signed in in a folder of its own (ADR 0010). The first one of each provider uses the folder its agent uses by itself, `~/.claude` or `~/.codex` (`$CODEX_HOME` when you set one), and each other gets `~/.dotagents/accounts/<name>/claude` or `codex`. A `~/.claude-<name>` or `~/.codex-<name>` of an earlier version is moved there by `install`, login included; close that account's sessions first (on macOS, where the login is in the keychain, sign in again after). Two profiles of the same provider can't hold the same account.
 
 What isn't of the account is shared by link with the agent's own folder (a junction for folders on Windows), so every account lists the same conversations and has the same skills:
 
@@ -366,7 +366,7 @@ Warnings (`!`) point out something worth knowing, such as a workspace whose root
 
 ## dotagents workspaces
 
-Lists the workspaces set up with `init` or `new` on this machine, with their skills, and marks the ones whose folder no longer exists. The list lives in `~/.config/dotagents/workspaces.json` (see [Environment variables](#environment-variables)).
+Lists the workspaces set up with `init` or `new` on this machine, with their skills, and marks the ones whose folder no longer exists. The list lives in `~/.dotagents/workspaces.json` (see [Environment variables](#environment-variables)).
 
 ## dotagents untrack
 
@@ -543,5 +543,5 @@ An argument that starts with `--` but isn't an option goes after `--`: `dotagent
 | `FORCE_COLOR` | Sets the colors, with or without a terminal, over `NO_COLOR`: `0` turns them off, `1` is 16 colors, `2` is 256, `3` is 24-bit. With a value other than `0`, piped output keeps the terminal look. |
 | `CI` | Never asks questions. |
 | `DOTAGENTS_AGENT` | Set by `agent start` for the agent it runs: its id. With it set, `agent start`, `send` and `stop` refuse. |
-| `DOTAGENTS_STATE_DIR` | Folder of the machine's state: the tracked workspaces (`workspaces.json`), the profiles (`profiles.json`) and the current accounts (`current.json`). Default: `~/.config/dotagents`. |
-| `XDG_CONFIG_HOME` | Base of `~/.config` (the default state folder). |
+| `DOTAGENTS_STATE_DIR` | Folder of the machine's state: the tracked workspaces (`workspaces.json`), the profiles (`profiles.json`), the current accounts (`current.json`), the accounts' folders (`accounts/`), the agents' files and the logs. Default: `~/.dotagents`. Earlier versions used `~/.config/dotagents`: it is read while it has the state, and `install` moves it. |
+| `XDG_CONFIG_HOME` | Where the state folder of earlier versions is looked for, instead of `~/.config`. |

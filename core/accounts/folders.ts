@@ -1,5 +1,5 @@
 // One folder per account (ADR 0010). One account of each provider keeps the folder its agent uses by
-// itself (~/.claude, ~/.codex); each of the others has <that folder>-<name>, with its own login and
+// itself (~/.claude, ~/.codex); each of the others has <state>/accounts/<name>/claude or codex, with its own login and
 // state, and the conversations, the skills and the plugins shared by link, so a conversation goes on in
 // another account by its id. install gives every profile its folder and, once, moves there the login
 // that earlier versions kept in a vault or switched in and out of one folder.
@@ -7,13 +7,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ensureDirLink, ensureFile, isWindows, lstat, realpath, samePath } from "../common.ts";
-import { type Profile, keyOf, loadCurrent, profileKey, saveCurrent } from "../machine/machine-state.ts";
+import { type Profile, accountFolder, keyOf, loadCurrent, moveCopies, profileKey, saveCurrent } from "../machine/machine-state.ts";
 import { checkItem, displayPath, report, section } from "../output/output.ts";
+import { runningPids } from "../sessions/claude-sessions.ts";
 import { state } from "../state.ts";
 import { type Login, type Provider, currentProfile, providers } from "./providers.ts";
 import { vaultDir, withLoginLock, writePrivate } from "./vault.ts";
 
-const ownFolder = (provider: Provider, name: string) => `${provider.baseDir()}-${name}`;
+const ownFolder = (provider: Provider, name: string) => accountFolder(name, provider.cli.command);
 const isBase = (provider: Provider, dir: string) => samePath(dir, provider.baseDir());
 
 // The folder of a profile about to be recorded: the one it has, else the agent's own when no other
@@ -41,6 +42,34 @@ export function assignFolders(provider: Provider): { profile: Profile; prior: Pr
   const byDefault = shared.find((p) => p.default && (!signedIn || provider.vaultLogin(p.name)));
   const keeper = byDefault ?? signedIn ?? shared[0];
   return all.map((prior) => ({ prior, profile: !shared.includes(prior) ? prior : { ...prior, configDir: prior === keeper ? provider.baseDir() : ownFolder(provider, prior.name) } }));
+}
+
+// Earlier versions kept an account's folder beside the agent's own, as <it>-<name>: it goes to its place
+// whole, login included. record: writes down where it is; stopped before that, the next run does it.
+export function moveFolders(provider: Provider, record: (profile: Profile, prior: Profile) => void) {
+  for (const prior of provider.profiles()) {
+    const from = `${provider.baseDir()}-${prior.name}`;
+    const to = ownFolder(provider, prior.name);
+    if (!samePath(prior.configDir, from)) continue;
+    section(`Folder ${displayPath(to)}`);
+    if (lstat(from)) {
+      if (lstat(to)) {
+        report("failed", to, `already there: ${displayPath(from)} can't take its place; move one of them away`);
+        continue;
+      }
+      if (runningPids([from]).size) {
+        report("failed", from, `Claude Code is open in ${prior.name}'s account: close its sessions and run dotagents install again`);
+        continue;
+      }
+      if (!state.dryRun) {
+        fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+        fs.renameSync(from, to);
+      }
+      report(state.dryRun ? "would update" : "updated", to, `moved from ${displayPath(from)}`);
+    }
+    if (!state.dryRun) moveCopies(from, to);
+    record({ ...prior, configDir: to }, prior);
+  }
 }
 
 // Makes an account's folder ready: what it shares linked, what it starts with, and the configuration.

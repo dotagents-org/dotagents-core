@@ -47,7 +47,7 @@ test("the first profile keeps ~/.claude and each other has a folder of its own, 
   setUpProfile(REPO, { name: "personal" });
   assert.equal(state.problems, 0);
   const base = path.join(home, ".claude");
-  const own = path.join(home, ".claude-personal");
+  const own = path.join(home, "state", "accounts", "personal", "claude");
   assert.deepEqual(
     loadProfiles().map((a) => [a.name, a.configDir, a.color, Boolean(a.default)]),
     [["work", base, "#D77655", true], ["personal", own, "#376B80", false]]
@@ -70,9 +70,9 @@ test("the first profile keeps ~/.claude and each other has a folder of its own, 
   assert.equal(state.problems, 0);
 });
 
-test("a profile with a folder of its own from before keeps it, what is in it left alone; its launcher goes", async (t) => {
+test("a profile with a folder of its own keeps what is in it; its launcher goes", async (t) => {
   const home = tempHome(t);
-  const own = path.join(home, ".claude-personal");
+  const own = path.join(home, "state", "accounts", "personal", "claude");
   quiet();
   saveProfile({ name: "work", configDir: path.join(home, ".claude"), color: "#D77655", default: true });
   saveProfile({ name: "personal", configDir: own, color: "#376B80" });
@@ -124,19 +124,19 @@ test("the checklist fails when two profiles hold the same account, warns about a
   setUpProfile(REPO, { name: "work", isDefault: true });
   setUpProfile(REPO, { name: "personal" });
   signIn(path.join(home, ".claude"), "uuid-a");
-  signIn(path.join(home, ".claude-personal"), "uuid-b");
+  signIn(path.join(home, "state", "accounts", "personal", "claude"), "uuid-b");
   quiet();
   verifyProfiles();
   assert.equal(state.problems, 0);
 
-  signIn(path.join(home, ".claude-personal"), "uuid-a");
+  signIn(path.join(home, "state", "accounts", "personal", "claude"), "uuid-a");
   process.env.ANTHROPIC_API_KEY = "x";
   quiet();
   verifyProfiles();
   assert.equal(state.counts.failed, 1);
   assert.equal(state.counts.warnings, 1);
 
-  fs.rmSync(path.join(home, ".claude-personal", ".credentials.json"));
+  fs.rmSync(path.join(home, "state", "accounts", "personal", "claude", ".credentials.json"));
   delete process.env.ANTHROPIC_API_KEY;
   quiet();
   verifyProfiles();

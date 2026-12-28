@@ -18,7 +18,7 @@ import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:chil
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { type Peer, type Profile, peerPath, peerProfiles, peerStateDir, profileArg, sidePeer } from "../../machine/machine-state.ts";
+import { type Peer, type Profile, hasOwnFolder, peerPath, peerProfiles, peerStateDir, profileArg, sidePeer } from "../../machine/machine-state.ts";
 import type { PeerView } from "../snapshot.ts";
 import { codexKey, codexLoginMark, codexProfiles, loginIn } from "./codex-store.ts";
 import type { Asked } from "../providers.ts";
@@ -260,7 +260,7 @@ export function peerCodexFolders(peer: Peer): { visible: string; native: string 
   if ("error" in remote) return remote;
   const codex = remote.profiles.filter((p) => p.provider === "chatgpt");
   // The one the others share their conversations with, not an account's own
-  const configured = codex.find((p) => !p.configDir.endsWith(`-${p.name}`)) ?? codex[0];
+  const configured = codex.find((p) => !hasOwnFolder(p)) ?? codex[0];
   if (!configured) {
     const native = `${peer.nativeHome.replace(/[\\/]+$/, "")}${/^[a-z]:/i.test(peer.nativeHome) ? "\\" : "/"}.codex`;
     return { visible: path.join(peer.home, ".codex"), native };

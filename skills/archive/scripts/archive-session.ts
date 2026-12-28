@@ -536,8 +536,11 @@ export function writeArchive(transcript: string, projectRoot: string, labels: Ac
   return out;
 }
 
-// dotagents' state folder: DOTAGENTS_STATE_DIR, else ~/.config/dotagents.
-const dotagentsState = () => process.env.DOTAGENTS_STATE_DIR || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "dotagents");
+// dotagents' state folder: DOTAGENTS_STATE_DIR, else ~/.dotagents, or ~/.config/dotagents while its profiles are still there.
+function dotagentsState() {
+  const earlier = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "dotagents");
+  return process.env.DOTAGENTS_STATE_DIR || (fs.existsSync(path.join(earlier, "profiles.json")) ? earlier : path.join(os.homedir(), ".dotagents"));
+}
 
 // The accounts this machine knows, to name them: each Claude profile of dotagents (<state>/profiles.json)
 // is signed in in its own config folder, whose state file Claude Code keeps. Only the id and the email

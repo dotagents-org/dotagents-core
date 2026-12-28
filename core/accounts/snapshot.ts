@@ -2,7 +2,7 @@
 // start API): each provider reads its own (core/accounts/providers/), in the providers' order, and this
 // module puts them together, with the current account of each and the sides.
 
-import { type Peer, loadCurrent, peerPath, peerProfiles, peerStateDir, providerOf, sideName, sidePeer } from "../machine/machine-state.ts";
+import { type Peer, hasOwnFolder, loadCurrent, peerPath, peerProfiles, peerStateDir, providerOf, sideName, sidePeer } from "../machine/machine-state.ts";
 import { peerUp } from "../machine/peer.ts";
 import { type Provider, currentProfile, ownerOf, providers } from "./providers.ts";
 import { peerRunningLater } from "../sessions/sessions.ts";
@@ -72,7 +72,7 @@ function currentOnEachSide(provider: Provider, view?: PeerView): Record<string, 
   } catch {
     // Not readable there: as when nothing was chosen.
   }
-  const current = theirs.find((p) => p.name === chosen) ?? theirs.find((p) => !p.configDir.endsWith(`-${p.name}`)) ?? theirs[0];
+  const current = theirs.find((p) => p.name === chosen) ?? theirs.find((p) => !hasOwnFolder(p)) ?? theirs[0];
   const dir = current && peerPath(current.configDir, peer);
   const account = dir && provider.login(dir, peer.home)?.id;
   const there = account && ownerOf(provider, account);

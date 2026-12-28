@@ -7,7 +7,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { stateDir } from "./machine-state.ts";
+import { peerStateDir, stateDir } from "./machine-state.ts";
 
 export type LogName = "core" | "sidebar" | "host";
 export type Level = "info" | "error";
@@ -67,4 +67,4 @@ export function logChange(name: LogName, level: Level, source: string, message: 
 
 // The other side's logs, through its home as this side reaches it (/mnt/c/Users/me, or
 // \\wsl.localhost\<distro>\home\me): the default state folder there.
-export const peerLogsDir = (peerHome: string) => path.join(peerHome, ".config", "dotagents", "logs");
+export const peerLogsDir = (peerHome: string) => path.join(peerStateDir({ home: peerHome }), "logs");

@@ -4,7 +4,7 @@
 
 ## Where
 
-`profiles.json` in the machine's state folder: `$DOTAGENTS_STATE_DIR`, or `$XDG_CONFIG_HOME/dotagents`, or `~/.config/dotagents`. `install` can configure both agents without a profiles file.
+`profiles.json` in the machine's state folder: `$DOTAGENTS_STATE_DIR`, or `~/.dotagents`. `install` can configure both agents without a profiles file.
 
 ## Format
 

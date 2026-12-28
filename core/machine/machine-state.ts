@@ -1,5 +1,5 @@
 // What dotagents remembers about this machine, outside the repository. Kept in
-// ~/.config/dotagents/ (or $DOTAGENTS_STATE_DIR):
+// ~/.dotagents/ (or $DOTAGENTS_STATE_DIR):
 // - workspaces.json: the workspaces tracked since `dotagents init` (until `dotagents untrack`),
 //   so `dotagents update --all` can reach all of them;
 // - profiles.json: the profiles of this machine, each with its config folder (accounts.json in
@@ -8,7 +8,8 @@
 // - machine.json: what install found about this machine: the other side (Windows from WSL, WSL
 //   from Windows), whose caches the usage reads too;
 // - copies.json: what install last copied to each settings copy (Windows), so it can tell a change
-//   made in the repository from one made in the profile.
+//   made in the repository from one made in the profile;
+// - accounts/<name>/: the config folders of the accounts that don't use the agent's own (ADR 0010).
 //
 // Every file carries a format version and is checked when read. A file that is not valid, or that
 // a newer dotagents wrote, stops the command instead of being read as empty and overwritten.
@@ -19,8 +20,46 @@ import path from "node:path";
 import { samePath } from "../common.ts";
 import { state } from "../state.ts";
 
-export const stateDir = () =>
-  process.env.DOTAGENTS_STATE_DIR || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "dotagents");
+// Everything lives in one folder. Earlier versions kept it in ~/.config/dotagents, which is read for as long
+// as it has the state, until install moves it.
+const homeState = (home: string) => path.join(home, ".dotagents");
+const earlierState = (home: string, config = path.join(home, ".config")) => path.join(config, "dotagents");
+const MARKERS = ["workspaces.json", "accounts.json", "profiles.json"];
+const inUse = (dir: string) => MARKERS.some((name) => fs.existsSync(path.join(dir, name)));
+const stateOf = (home: string, config?: string) => (inUse(earlierState(home, config)) ? earlierState(home, config) : homeState(home));
+
+export const stateDir = () => process.env.DOTAGENTS_STATE_DIR || stateOf(os.homedir(), process.env.XDG_CONFIG_HOME || undefined);
+
+// The config folder of an account that doesn't use the agent's own.
+export const accountFolder = (name: string, agent: string) => path.join(process.env.DOTAGENTS_STATE_DIR || homeState(os.homedir()), "accounts", name, agent);
+// Whether a profile's folder is one of those, as either side spells it; earlier versions had <agent's own>-<name>.
+export const hasOwnFolder = ({ name, configDir }: { name: string; configDir: string }) =>
+  configDir.endsWith(`-${name}`) || configDir.split(/[\\/]+/).slice(-3, -1).join("/") === `accounts/${name}`;
+
+// Puts a file or a folder in the other's place, into the folder already there if any; a file already there
+// is kept as <name>.old.
+function moveInto(from: string, to: string) {
+  const [source, there] = [fs.lstatSync(from), fs.lstatSync(to, { throwIfNoEntry: false })];
+  if (!there) return fs.renameSync(from, to);
+  if (!source.isDirectory() || !there.isDirectory()) {
+    fs.renameSync(to, `${to}.old`);
+    return fs.renameSync(from, to);
+  }
+  // What says the earlier folder is in use goes last: a run stopped halfway is finished by the next
+  for (const name of fs.readdirSync(from).sort((a, b) => MARKERS.indexOf(a) - MARKERS.indexOf(b))) moveInto(path.join(from, name), path.join(to, name));
+  fs.rmdirSync(from);
+}
+
+// Moves the state from where earlier versions kept it; where it was, or null when there is nothing to move.
+export function moveState() {
+  const [from, to] = [stateDir(), homeState(os.homedir())];
+  if (process.env.DOTAGENTS_STATE_DIR || from === to) return null;
+  if (!state.dryRun) {
+    moveInto(from, to);
+    fs.chmodSync(to, 0o700); // it has the logins
+  }
+  return { from, to };
+}
 
 export type TrackedWorkspace = { path: string; skills: string[] };
 
@@ -230,11 +269,18 @@ export function recordCopy(dest: string, digest: string) {
   writeStateFile(copiesFile(), COPIES.version, { copies });
 }
 
+// The copies made in a folder that moved are the same ones in its new place.
+export function moveCopies(from: string, to: string) {
+  const moved = (file: string) => (file.startsWith(path.resolve(from) + path.sep) ? path.join(path.resolve(to), path.relative(from, file)) : file);
+  const copies = loadCopies();
+  if (Object.keys(copies).some((file) => moved(file) !== file)) writeStateFile(copiesFile(), COPIES.version, { copies: Object.fromEntries(Object.entries(copies).map(([file, digest]) => [moved(file), digest])) });
+}
+
 // The other installation on this machine: its name ("Windows", "WSL"), its home folder as this side
 // reaches it (/mnt/c/Users/me, \\wsl.localhost\Ubuntu\home\me), and as that side spells it
 // (C:\Users\me, /home/me), to translate the paths in its profiles.json.
 export type Peer = { name: string; home: string; nativeHome: string };
-export const peerStateDir = (peer: Peer) => path.join(peer.home, ".config", "dotagents");
+export const peerStateDir = (peer: { home: string }) => stateOf(peer.home);
 
 // A path the other side wrote (C:\Users\me\.claude-x), as this side reaches it
 // (/mnt/c/Users/me/.claude-x): under that side's home, by whole folders (C:\Users\AnaBackup is not

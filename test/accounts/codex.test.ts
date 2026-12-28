@@ -65,7 +65,7 @@ test("profile add --provider chatgpt gives the profile a folder of its own, with
   quiet();
   setUpProfile(REPO, { name: "lovelace", provider: "chatgpt", desktop: null });
   const profile = loadProfiles().find((p) => p.name === "lovelace");
-  assert.deepEqual(profile && { provider: profile.provider, configDir: profile.configDir }, { provider: "chatgpt", configDir: path.join(home, ".codex-lovelace") });
+  assert.deepEqual(profile && { provider: profile.provider, configDir: profile.configDir }, { provider: "chatgpt", configDir: path.join(home, "state", "accounts", "lovelace", "codex") });
   assert.equal(fs.existsSync(path.join(home, ".claude", "CLAUDE.md")), false, "no Claude configuration was written");
   assert.throws(() => setUpProfile(REPO, { name: "x", provider: "gemini", desktop: null }), /not a provider/);
 });
@@ -397,8 +397,8 @@ test("a Claude and a ChatGPT profile may share a name, kept apart on disk; a com
 
   switchProfile({ name: "hopper", provider: "chatgpt", peer: () => null });
   assert.equal(currentProfile(providerById("chatgpt"))?.name, "hopper");
-  assert.equal(findProfile("hopper", "claude")!.configDir, path.join(home, ".claude-hopper"));
-  assert.equal(providerById("claude").login(path.join(home, ".claude-hopper")), null, "the Claude hopper isn't signed in");
+  assert.equal(findProfile("hopper", "claude")!.configDir, path.join(home, "state", "accounts", "hopper", "claude"));
+  assert.equal(providerById("claude").login(path.join(home, "state", "accounts", "hopper", "claude")), null, "the Claude hopper isn't signed in");
 
   dropProfile("hopper", { provider: "claude", desktop: null });
   assert.equal(findProfile("hopper")?.provider, "chatgpt");

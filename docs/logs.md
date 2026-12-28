@@ -8,8 +8,8 @@ One folder per side, `<stateDir>/logs/`:
 
 | Side | Folder |
 |---|---|
-| Linux, WSL, macOS | `~/.config/dotagents/logs/` (or `$DOTAGENTS_STATE_DIR/logs/`) |
-| Windows | `%USERPROFILE%\.config\dotagents\logs\`, which WSL reads at `/mnt/c/Users/<you>/.config/dotagents/logs/` |
+| Linux, WSL, macOS | `~/.dotagents/logs/` (or `$DOTAGENTS_STATE_DIR/logs/`) |
+| Windows | `%USERPROFILE%\.dotagents\logs\`, which WSL reads at `/mnt/c/Users/<you>/.dotagents/logs/` |
 
 One file per process:
 

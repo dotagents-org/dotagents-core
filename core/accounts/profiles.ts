@@ -9,10 +9,10 @@ import path from "node:path";
 import { defaultConfigDir } from "../claude-code.ts";
 import { isWindows, lstat, removeGenerated, samePath } from "../common.ts";
 import { type Shortcuts, applyDesktop, powershellShortcuts, removeDesktop, removeTray, verifyDesktop } from "../machine/desktop.ts";
-import { PALETTE, claudeProfiles, type Profile, type ProviderId, findProfile, loadProfiles, migrateLegacyProfiles, profileArg, profilesFile, providerOf, removeProfile, saveProfile } from "../machine/machine-state.ts";
+import { PALETTE, claudeProfiles, type Profile, type ProviderId, findProfile, loadProfiles, migrateLegacyProfiles, moveState, profileArg, profilesFile, providerOf, removeProfile, saveProfile } from "../machine/machine-state.ts";
 import { checkItem, checkWarn, displayPath, report, section } from "../output/output.ts";
 import { state } from "../state.ts";
-import { assignFolders, folderFor, moveLogins, prepareFolder, requireFolders, syncCurrent, verifyFolder } from "./folders.ts";
+import { assignFolders, moveFolders, folderFor, moveLogins, prepareFolder, requireFolders, syncCurrent, verifyFolder } from "./folders.ts";
 import { providerById, providerFor, providers } from "./providers.ts";
 
 const SAFE_PROFILE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -98,12 +98,18 @@ export const configDirs = () => [...new Set([defaultConfigDir(), ...claudeProfil
 // What `install` applies: the agents' own folders, and every profile of this machine, each with its
 // folder, the login an earlier version kept elsewhere moved to it.
 export async function installProfiles(repo: string, { desktop = desktopDefault() }: DesktopOption = {}) {
+  const moved = moveState();
+  if (moved) {
+    section("dotagents' folder");
+    report(state.dryRun ? "would update" : "updated", moved.to, `moved from ${displayPath(moved.from)}`);
+  }
   if (migrateLegacyProfiles()) {
     section("Profiles");
     report(state.dryRun ? "would update" : "updated", profilesFile(), "moved from accounts.json, its earlier name");
   }
   for (const provider of providers()) {
     provider.beforeMove?.();
+    moveFolders(provider, record);
     const assigned = assignFolders(provider);
     prepareFolder(repo, provider, provider.baseDir());
     for (const { profile } of assigned) if (!samePath(profile.configDir, provider.baseDir())) prepareFolder(repo, provider, profile.configDir);

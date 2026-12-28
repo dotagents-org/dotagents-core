@@ -52,8 +52,9 @@ jobs:
           dotagents profile add personal | tee second.txt
           ! grep -E '^(created|updated|skipped|failed)' second.txt
           test -f "$home/.claude/CLAUDE.md"
-          test -f "$home/.claude-personal/CLAUDE.md"
-          test "$(cd "$home/.claude-personal/projects" && pwd -P)" = "$(cd "$home/.claude/projects" && pwd -P)" # shared
+          own="$RUNNER_TEMP/profiles-state/accounts/personal/claude"
+          test -f "$own/CLAUDE.md"
+          test "$(cd "$own/projects" && pwd -P)" = "$(cd "$home/.claude/projects" && pwd -P)" # shared
           test ! -e "$home/.local/bin/claude-personal"
           dotagents profile list
           dotagents usage

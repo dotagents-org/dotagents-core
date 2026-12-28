@@ -68,7 +68,7 @@ export type Provider = {
   profiles: () => Profile[];
 
   // ── The folder of an account (ADR 0010; core/accounts/folders.ts) ──
-  // The folder the agent uses by itself, which one account keeps; the others' are <baseDir>-<name>.
+  // The folder the agent uses by itself, which one account keeps; the others' are <state>/accounts/<name>/<cli.command>.
   baseDir: () => string;
   // What the other folders share with it, by link: the conversations and what extends the agent.
   // empty: what the file starts with when there is none yet (else it is left out until there is).
