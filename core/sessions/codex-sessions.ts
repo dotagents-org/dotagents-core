@@ -14,7 +14,7 @@ import path from "node:path";
 import { CODEX_INJECTED, firstRolloutLine } from "../../skills/archive/scripts/archive-session.ts";
 import { codexHome } from "../accounts/providers/codex-config.ts";
 import { peerCodexFolders } from "../accounts/providers/codex-usage.ts";
-import { isWindows } from "../common.ts";
+import { isWindows, samePath } from "../common.ts";
 import { type Peer, loadMachine, sidePeer } from "../machine/machine-state.ts";
 import { pathOnlyEnv, peerAgentLine, runOnPeer } from "../machine/peer.ts";
 import { report } from "../output/output.ts";
@@ -206,6 +206,25 @@ export function rolloutFiles(home: string) {
   };
   walk(path.join(home, "sessions"), 0);
   return { files, complete };
+}
+
+// The newest rollout of a conversation, by its id, or of the one that started in a folder with a prompt.
+export function startedRollout(which: { id: string } | { cwd: string; prompt: string; since: number }) {
+  const found: { id: string; file: string; mtime: number }[] = [];
+  const from = "since" in which ? which.since - 1000 : 0; // a file's clock can be a little behind
+  for (const file of rolloutFiles(codexHome()).files) {
+    if ("id" in which && !file.includes(which.id)) continue;
+    try {
+      const { mtimeMs: mtime } = fs.statSync(file);
+      if (mtime < from) continue;
+      const info = summary(file);
+      const same = "id" in which ? info.id === which.id : !info.subagent && info.cwd && samePath(info.cwd, which.cwd) && info.prompt === which.prompt && Date.parse(info.started ?? "") >= from;
+      if (same) found.push({ id: info.id, file, mtime });
+    } catch {
+      // gone, or its first lines are still being written
+    }
+  }
+  return found.sort((a, b) => b.mtime - a.mtime)[0];
 }
 
 // The conversation as it is now, looked at again from where it was listed: null when the other side or

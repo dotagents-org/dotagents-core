@@ -51,7 +51,7 @@ function setup(t: TestContext) {
     else fs.writeFileSync(path.join(bin, agent), `#!/bin/sh\nexec "${process.execPath}" "${script}" ${agent} "${log}" "$@"\n`, { mode: 0o755 });
   }
   const env: NodeJS.ProcessEnv = { ...process.env, DOTAGENTS_STATE_DIR: path.join(root, "state") };
-  delete env.DOTAGENTS_AGENT;
+  for (const name of ["DOTAGENTS_AGENT", "DOTAGENTS_HOST_OWNER", "DOTAGENTS_HOST_SESSION"]) delete env[name]; // with no sidebar
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH")!;
   env[key] = `${bin}${path.delimiter}${env[key]}`;
   const run = (args: string[], { input, extra = {}, cwd = ws }: { input?: string; extra?: NodeJS.ProcessEnv; cwd?: string } = {}) => {
@@ -156,6 +156,20 @@ test("an agent started from inside a session doesn't take itself for that sessio
   const ask = (name: string, extra: NodeJS.ProcessEnv) => run(["wait", run(["start", "claude", `env ${name}`], { extra }).out]).out;
   assert.equal(ask("CLAUDE_CODE_SESSION_ID", { CLAUDE_CODE_SESSION_ID: "mine" }), "undefined");
   assert.equal(ask("CLAUDE_CONFIG_DIR", { CLAUDE_CONFIG_DIR: "/kept" }), "/kept");
+});
+
+test("an agent opens in the account new sessions open in", (t) => {
+  const { state, run, start } = setup(t);
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(state, "current.json"), JSON.stringify({ version: 1, claude: { profile: "b", env: { CLAUDE_CONFIG_DIR: "/b" } }, chatgpt: { profile: "c", env: { CODEX_HOME: "/c" } } }));
+  assert.equal(run(["wait", start("claude", "env CLAUDE_CONFIG_DIR")]).out, "/b");
+  assert.equal(run(["wait", start("codex", "env CODEX_HOME")]).out, "/c");
+});
+
+test("asked for in a session with no host to open it in, an agent runs with no terminal", (t) => {
+  const { run } = setup(t);
+  const id = run(["start", "claude", "hi"], { extra: { DOTAGENTS_HOST_OWNER: "w", DOTAGENTS_HOST_SESSION: "s1" } }).out;
+  assert.equal(run(["wait", id]).out, "did: hi");
 });
 
 test("list shows this folder's agents, --all every folder's", (t) => {

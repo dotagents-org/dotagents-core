@@ -16,7 +16,8 @@ dotagents-core/
 │   ├── workspace/             the workspace standard, skills, third-party skills, memory, git exclusions
 │   ├── sessions/              Claude Code's sessions
 │   ├── agents/                the agents another one starts: agents.ts (their files and states), turn.ts (the process
-│   │                          behind one turn), clis.ts (how Claude Code and Codex run one)
+│   │                          behind one turn), clis.ts (how Claude Code and Codex run one with no terminal), hosted.ts
+│   │                          (the same in a session of the sidebar)
 │   ├── machine/               this machine: the global install, its state, the other side, Desktop and taskbar, logs
 │   └── output/                what the commands print, and the theme every surface draws with
 ├── surfaces/                  the ways in, each using core/ only

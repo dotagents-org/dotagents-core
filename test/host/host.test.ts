@@ -439,3 +439,42 @@ test("the command runs one host per side, leaves host.json while it runs and tak
   await new Promise((resolve) => first.once("exit", resolve));
   assert.equal(fs.existsSync(file), false);
 });
+
+test("a child is told to its owner's windows, now and in a snapshot, and only what is new changes", async () => {
+  const pty = fakePty();
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 1000 });
+  const a = await client(h.socketPath);
+  const other = await client(h.socketPath, "w2");
+  a.send(create);
+  const child = { parent: "s1", agent: "codex", state: "working" };
+  a.send({ ...create, id: "c1", child });
+  assert.deepEqual(await a.next("child"), { type: "child", id: "c1", child });
+  a.send({ type: "tell", id: "c1", child: { conversation: "abc", parent: "s9", agent: "x" } });
+  assert.deepEqual((await a.next("child")).child, { ...child, conversation: "abc" }, "neither its parent nor its agent changes");
+  a.send({ type: "tell", id: "c1", child: { state: "bogus" } });
+  a.send({ type: "tell", id: "s1", child });
+  a.send({ type: "snapshot" });
+  const { sessions } = await a.next("snapshot");
+  assert.deepEqual([sessions.c1.child, sessions.s1.child], [{ ...child, conversation: "abc" }, undefined]);
+  assert.deepEqual(a.got.filter((m) => m.type === "child"), []);
+  a.send({ type: "kill", id: "s1" });
+  assert.equal((await a.next("closed")).id, "c1", "closed with the session that opened it");
+  assert.deepEqual(other.got, []);
+  a.channel.close();
+  other.channel.close();
+});
+
+test("a connection that only watches doesn't keep its owner's sessions running", async () => {
+  const pty = fakePty();
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 100 });
+  const window = await client(h.socketPath);
+  window.send({ ...create, child: { parent: "s0", agent: "claude", state: "working" } });
+  await window.next("child");
+  const turn = await client(h.socketPath, null);
+  turn.send({ type: "hello", protocol: PROTOCOL, owner: "w1", watch: true });
+  await turn.next("hello");
+  window.channel.close();
+  assert.equal((await turn.next("closed")).id, "s1");
+  assert.equal(pty.spawned[0].killed, true);
+  turn.channel.close();
+});

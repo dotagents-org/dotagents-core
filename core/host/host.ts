@@ -4,6 +4,7 @@
 // machine, for every window: each client names its owner (a window, or a workspace) in its greeting,
 // and sees only that owner's sessions. An owner with no client for the grace period (its window was
 // closed, not reloaded) has its agents stopped; with no session and no client left, the host exits.
+// A session may be a child, one an agent opened with `dotagents agent`: the windows are told of it.
 //
 // Clients talk to it over a socket, in lines of JSON; docs/host-protocol.md is the contract.
 
@@ -25,7 +26,17 @@ const size = (cols: unknown, rows: unknown) => [cols, rows].every((n) => Number.
 export const PROTOCOL = 2;
 
 // What this host can do beyond the protocol's messages, so a client can ask before relying on it.
-export const CAPABILITIES = ["owners", "snapshot-scrollback"];
+export const CAPABILITIES = ["owners", "snapshot-scrollback", "children"];
+
+// What the host says of a session an agent opened (dotagents agent): the session that asked for it, what
+// runs there, how its task is going and, once known, the agent's own id for the conversation.
+export type Child = { parent: string; agent: string; state: "working" | "done" | "error"; conversation?: string };
+
+const isText = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 256;
+const asChild = (v: any): Child | undefined => {
+  if (!v || !isText(v.parent) || !isText(v.agent) || !["working", "done", "error"].includes(v.state)) return undefined;
+  return { parent: v.parent, agent: v.agent, state: v.state, ...(isText(v.conversation) ? { conversation: v.conversation } : {}) };
+};
 
 export type PtyProcess = {
   write(data: string): void;
@@ -47,12 +58,13 @@ type Screen = {
 };
 // proc is the running agent's terminal; ended, the terminal of one that exited, still killed when its
 // session closes: on Windows ConPTY holds on to it until then.
-type Session = { owner: string; id: string; proc: PtyProcess | undefined; ended?: PtyProcess; screen: Screen; serializer: { serialize(options?: { scrollback?: number }): string }; exitCode: number | null };
-type Message = { type: string; [key: string]: any };
-type Channel = { send(msg: object): void; close(): void; destroy(): void };
+type Session = { owner: string; id: string; child?: Child; proc: PtyProcess | undefined; ended?: PtyProcess; screen: Screen; serializer: { serialize(options?: { scrollback?: number }): string }; exitCode: number | null };
+export type Message = { type: string; [key: string]: any };
+export type Channel = { send(msg: object): void; close(): void; destroy(): void };
 // owner is set by the greeting; until then the client can do nothing else. While snapshots are being
-// taken, what the client would get waits in the queue of the latest one.
-type Client = { channel: Channel; owner: string | undefined; queues: object[][]; sent: Promise<unknown> };
+// taken, what the client would get waits in the queue of the latest one. One that only watches (a turn
+// of dotagents agent) doesn't keep its owner's sessions running, as a window does.
+type Client = { channel: Channel; owner: string | undefined; watch: boolean; queues: object[][]; sent: Promise<unknown> };
 
 const require = createRequire(import.meta.url);
 
@@ -222,8 +234,8 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
   const ownersClients = (owner: string) => [...clients].filter((c) => c.owner === owner);
 
   const deliver = (client: Client, msg: object) => (client.queues.length ? client.queues.at(-1)!.push(msg) : client.channel.send(msg));
-  const broadcast = (owner: string, msg: object) => {
-    for (const client of ownersClients(owner)) deliver(client, msg);
+  const broadcast = (owner: string, msg: object, except?: Client) => {
+    for (const client of ownersClients(owner)) if (client !== except) deliver(client, msg);
   };
 
   function write(session: Session, data: string) {
@@ -246,14 +258,25 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     session.screen.dispose();
   }
 
-  function create(owner: string, msg: Message) {
+  // Ends a session for good. A child's end is told to the windows that show it and the turn that waits
+  function closeSession(owner: string, id: string, by?: Client) {
+    const child = sessions.get(key(owner, id))?.child;
+    stop(owner, id);
+    if (child) broadcast(owner, { type: "closed", id }, by);
+  }
+
+  function create(client: Client, owner: string, msg: Message) {
     if (!size(msg.cols, msg.rows)) return;
+    const child = asChild(msg.child);
+    // A child started again without being one is the person's from now on: its turn stops waiting
+    if (!child && sessions.get(key(owner, msg.id))?.child) broadcast(owner, { type: "child", id: msg.id, child: null }, client);
     stop(owner, msg.id);
     const screen: Screen = new Terminal({ cols: msg.cols, rows: msg.rows, scrollback: msg.scrollback, allowProposedApi: true });
     const serializer = new SerializeAddon();
     screen.loadAddon(serializer);
-    const session: Session = { owner, id: msg.id, proc: undefined, screen, serializer, exitCode: null };
+    const session: Session = { owner, id: msg.id, child, proc: undefined, screen, serializer, exitCode: null };
     sessions.set(key(owner, msg.id), session);
+    if (child) broadcast(owner, { type: "child", id: msg.id, child }); // before its first output
     let proc: PtyProcess;
     try {
       proc = pty.spawn(msg.file, msg.args, { name: "xterm-256color", cols: msg.cols, rows: msg.rows, cwd: msg.cwd, env: msg.env });
@@ -292,7 +315,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
       .map(
         (s) =>
           new Promise<[string, object]>((resolve) =>
-            s.screen.write("", () => resolve([s.id, { screen: s.serializer.serialize(limit), cols: s.screen.cols, rows: s.screen.rows, running: !!s.proc, exitCode: s.exitCode }])),
+            s.screen.write("", () => resolve([s.id, { screen: s.serializer.serialize(limit), cols: s.screen.cols, rows: s.screen.rows, running: !!s.proc, exitCode: s.exitCode, ...(s.child ? { child: s.child } : {}) }])),
           ),
       );
     const all = Promise.all(taken);
@@ -313,8 +336,11 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     if (msg.protocol !== PROTOCOL) return refuse(client, `this host speaks protocol ${PROTOCOL}, not ${msg.protocol}`);
     if (typeof msg.owner !== "string" || !msg.owner || msg.owner.length > 256) return refuse(client, "the greeting names no owner");
     client.owner = msg.owner;
-    clearTimeout(timers.get(msg.owner));
-    timers.delete(msg.owner);
+    client.watch = msg.watch === true;
+    if (!client.watch) {
+      clearTimeout(timers.get(msg.owner));
+      timers.delete(msg.owner);
+    }
     client.channel.send({ type: "hello", protocol: PROTOCOL, version, capabilities: CAPABILITIES });
   }
 
@@ -325,8 +351,15 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     const session = sessions.get(key(owner, msg.id));
     switch (msg.type) {
       case "create":
-        create(owner, msg);
+        create(client, owner, msg);
         break;
+      case "tell": { // what is new about a child: how its task is going, its conversation
+        const child = session?.child && asChild({ ...session.child, ...msg.child, parent: session.child.parent, agent: session.child.agent });
+        if (!child) break;
+        session.child = child;
+        broadcast(owner, { type: "child", id: msg.id, child });
+        break;
+      }
       case "input":
         session?.proc?.write(msg.data);
         break;
@@ -343,7 +376,9 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
         const stopped = () => client.channel.send({ type: "stopped", id: msg.id });
         if (session?.proc) session.proc.onExit(stopped);
         else stopped();
-        stop(owner, msg.id);
+        closeSession(owner, msg.id, client);
+        // Closing a session closes the ones it opened
+        for (const s of [...sessions.values()]) if (s.owner === owner && s.child?.parent === msg.id) closeSession(owner, s.id);
         break;
       }
       case "snapshot":
@@ -354,15 +389,15 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
 
   // An owner with no client left keeps its agents for the grace period, then they stop; the host itself
   // ends once nothing runs and nobody is connected.
-  function left(owner: string | undefined) {
+  function left({ owner, watch }: Client) {
     if (closed) return;
-    if (owner && !ownersClients(owner).length) {
+    if (owner && !watch && !ownersClients(owner).some((c) => !c.watch)) {
       clearTimeout(timers.get(owner));
       timers.set(
         owner,
         setTimeout(() => {
           timers.delete(owner);
-          for (const s of [...sessions.values()]) if (s.owner === owner) stop(owner, s.id);
+          for (const s of [...sessions.values()]) if (s.owner === owner) closeSession(owner, s.id);
           idle();
         }, grace),
       );
@@ -377,7 +412,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
 
   const server = net.createServer((socket) => {
     clearTimeout(exitTimer);
-    const client: Client = { channel: undefined!, owner: undefined, queues: [], sent: Promise.resolve() };
+    const client: Client = { channel: undefined!, owner: undefined, watch: false, queues: [], sent: Promise.resolve() };
     client.channel = channel(
       socket,
       (msg) => {
@@ -390,7 +425,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
       },
       () => {
         clients.delete(client);
-        left(client.owner);
+        left(client);
       },
     );
     clients.add(client);

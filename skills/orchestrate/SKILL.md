@@ -2,7 +2,7 @@
 name: orchestrate
 description: Hand a task to another Claude Code or Codex agent with `dotagents agent`, and bring its answer back. Use when asked to delegate a task, to get Codex's or Claude's opinion or review, or to have two agents work until they agree.
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Orchestrate
@@ -21,6 +21,8 @@ dotagents agent stop "$id"
 dotagents agent list
 ```
 
+- In a session of the dotagents sidebar, the agent opens beside yours, where the user sees it and can type to it. Leave it open when it is done: the user closes it, or asks you to `stop` it, which closes it.
+- An agent that seems stuck may be waiting for the user, on a permission or a question on its screen: tell them.
 - `wait` can take long: run it in the background if your shell tool can, or pass `--timeout <seconds>` under your tool's limit and repeat while it exits 124.
 - Exit 1 is a failure, with the reason. Tell the user; don't retry blindly.
 - Write the files in your scratch folder, not in the project.

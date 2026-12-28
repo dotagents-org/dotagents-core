@@ -430,11 +430,13 @@ dotagents agent list [--all] [--json]
 
 One agent, or you, hands a task to another, Claude Code or Codex, and reads its answer. The [`orchestrate`](../skills/orchestrate/SKILL.md) skill teaches an agent when and how.
 
-- **`start`** runs the agent in the current folder, in the background and with no terminal (`claude -p`, `codex exec`), and prints its id. It uses the account in the slot and your own settings, permissions included. With `--read-only` it may read and answer but not change files (Claude's plan mode, Codex's read-only sandbox). `--file -` reads the task from stdin.
+- **`start`** runs the agent in the current folder and prints its id. Run in a session of the dotagents sidebar, it opens the agent as a session beside that one, in the same split: you see it work, and can type to it and answer its permission questions. Anywhere else, or when it can't be opened there (a task over 64 KiB, 8 KiB on Windows), it runs in the background with no terminal (`claude -p`, `codex exec`). It uses the [current account](#dotagents-switch) and your own settings, permissions included. With `--read-only` it may read and answer but not change files (Claude's plan mode, Codex's read-only sandbox). `--file -` reads the task from stdin.
 - **`wait`** prints the answer once the agent finishes; asked again, the same one. It exits 1 when the agent failed or was stopped, with the reason, and 124 when `--timeout` runs out, while the agent goes on.
 - **`send`** gives a finished agent its next message, in the same conversation. One that is still working refuses it.
-- **`stop`** ends a working agent and every process under it. It can still be sent a message afterwards.
+- **`stop`** ends a working agent and every process under it, and closes its session in the sidebar, also when it is done. It can still be sent a message afterwards, which opens its conversation again.
 - **`list`** shows the agents started in this folder, or everywhere with `--all`: `working`, `done`, `error` or `stopped`.
+
+In the sidebar, closing a session closes the agents it opened; their conversations stay in Recent. An agent whose session you restart is yours from then on: `wait` ends with an error that says so, and `send` is refused.
 
 An agent started this way can't start, message or stop others. There is no limit on how many you start, nor on their usage. Tasks and answers stay in `<state>/agents/<id>/`, on this side of the machine.
 

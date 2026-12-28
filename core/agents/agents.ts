@@ -1,6 +1,7 @@
-// Agents one agent (or a person) starts to do a task, with no terminal: each is a conversation of
-// Claude Code or Codex that advances one turn at a time. A turn runs in a process of its own
-// (turn.ts), so it goes on after the command that asked for it ends.
+// Agents one agent (or a person) starts to do a task: each is a conversation of Claude Code or Codex
+// that advances one turn at a time. A turn runs in a process of its own (turn.ts), so it goes on after
+// the command that asked for it ends. Asked for in a session of the sidebar, the agent is a session too,
+// in the host's terminals (hosted.ts); anywhere else it has no terminal.
 //
 // Everything is in files, in <state>/agents/<id>/: agent.json, the conversation's id, and for each
 // turn its task, the process running it, its answer and how it ended.
@@ -13,10 +14,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runningProcess } from "../claude-code.ts";
 import { isWindows } from "../common.ts";
-import { stateDir } from "../machine/machine-state.ts";
-import type { AgentId } from "./clis.ts";
+import { withEnv } from "../accounts/folders.ts";
+import { loadCurrent, stateDir } from "../machine/machine-state.ts";
+import { type AgentId, CLIS } from "./clis.ts";
+import { closeHosted } from "./hosted.ts";
 
-export type Agent = { id: string; agent: AgentId; cwd: string; readOnly: boolean; createdAt: string };
+export type Agent = { id: string; agent: AgentId; cwd: string; readOnly: boolean; createdAt: string; host?: { owner: string; parent: string } };
 export type End = { state: "done" | "error" | "stopped"; detail?: string; endedAt: string };
 export type Status = Agent & { turn: number; state: "working" | End["state"]; detail?: string };
 type Run = { pid: number; procStart?: string; startedAt: string };
@@ -26,7 +29,7 @@ export const AGENT_VARIABLE = "DOTAGENTS_AGENT";
 
 // What a Claude Code or Codex session tells its children about itself: an agent started from inside
 // one is a session of its own.
-const SESSION_VARIABLES = /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_(CHILD_.*|ENTRYPOINT|EXECPATH|MESSAGING_.*|SESSION_.*|STARTER_.*)|CODEX_THREAD_ID)$/;
+const SESSION_VARIABLES = /^(DOTAGENTS_(HOST_OWNER|HOST_SESSION|SESSION_FILE)|CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_(CHILD_.*|ENTRYPOINT|EXECPATH|MESSAGING_.*|SESSION_.*|STARTER_.*)|CODEX_THREAD_ID)$/;
 
 const STARTING_MS = 10_000; // a turn asked for this recently may not have its process written down yet
 const KILL_MS = 3_000; // how long a stopped agent has to end by itself
@@ -102,7 +105,9 @@ function runTurn(agent: Agent, turn: number, task: string) {
     if ((err as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`${agent.id} was just given another message`);
     throw err;
   }
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !SESSION_VARIABLES.test(name)));
+  // In the account new sessions open in, not in the one of whoever asks
+  const own = Object.fromEntries(Object.entries(process.env).filter(([name]) => !SESSION_VARIABLES.test(name)));
+  const env = withEnv(own, loadCurrent()[CLIS[agent.agent].provider]?.env ?? {});
   const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "turn.ts");
   const child = spawn(process.execPath, [script, dir, String(turn)], { cwd: agent.cwd, env: { ...env, [AGENT_VARIABLE]: agent.id }, detached: true, stdio: "ignore", windowsHide: true });
   child.on("error", (err) => endTurn(dir, turn, { state: "error", detail: err.message }));
@@ -124,7 +129,9 @@ function procStart(pid: number) {
 }
 
 export function startAgent({ agent, cwd, readOnly, task }: { agent: AgentId; cwd: string; readOnly: boolean; task: string }): Agent {
-  const created: Agent = { id: crypto.randomBytes(4).toString("hex"), agent, cwd, readOnly, createdAt: new Date().toISOString() };
+  // Which session of the sidebar asks, told by the sidebar in its environment
+  const { DOTAGENTS_HOST_OWNER: owner, DOTAGENTS_HOST_SESSION: parent } = process.env;
+  const created: Agent = { id: crypto.randomBytes(4).toString("hex"), agent, cwd, readOnly, createdAt: new Date().toISOString(), ...(owner && parent ? { host: { owner, parent } } : {}) };
   const dir = agentDir(created.id);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(conversationFile(dir), crypto.randomUUID()); // Codex replaces it with its own
@@ -152,8 +159,14 @@ export async function waitFor(agent: Agent, timeoutMs = Infinity): Promise<Statu
   }
 }
 
-// Ends the turn and every process under it. False when nothing was running.
+// Ends the turn and every process under it, and closes its session in the sidebar, also one that is done.
+// False when there was nothing to end.
 export async function stopAgent(agent: Agent) {
+  const ended = await stopTurn(agent);
+  return (await closeHosted(agent)) || ended;
+}
+
+async function stopTurn(agent: Agent) {
   const { state, turn } = statusOf(agent);
   if (state !== "working") return false;
   const dir = agentDir(agent.id);
