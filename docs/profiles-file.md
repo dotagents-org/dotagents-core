@@ -13,7 +13,7 @@
   "version": 4,
   "profiles": [
     { "name": "work", "configDir": "/home/me/.claude", "color": "#D77655", "default": true },
-    { "name": "personal", "configDir": "/home/me/.claude-personal", "color": "#376B80" }
+    { "name": "personal", "configDir": "/home/me/.dotagents/accounts/personal/claude", "color": "#376B80" }
   ]
 }
 ```
@@ -23,7 +23,7 @@
 | `version` | number | The format: `4`, since each profile has a folder of its own. `1` to `3` are earlier ones, where the profiles of a provider shared one; `install` brings them to `4`. |
 | `profiles` | array | The profiles, in the order they were added. |
 | `name` | string | The profile's name: lowercase letters, digits and dashes. Unique. |
-| `configDir` | string | The account's folder, an absolute path: what `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to, except for the agent's own folder (`~/.claude`, `~/.codex`), which is opened with the variable away. No two profiles share one. |
+| `configDir` | string | The account's folder, an absolute path: what `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to. The profile assigned to the agent's own path keeps `~/.claude` (`~/.codex`, or `$CODEX_HOME`) there even though its real folder is `<state>/accounts/<name>/claude` or `codex`: that path is an alias to the real folder (symlink, junction on Windows, bind mount on WSL), and the profile is opened with the variable away. No two profiles share one. |
 | `color` | string | Its color, `#RRGGBB`. |
 | `default` | boolean, optional | `true` on the profile the normal Desktop app of its provider opens (Claude Desktop, or the ChatGPT app); at most one per provider. Absent otherwise. |
 | `provider` | string, optional | Whose account it holds and which agent it opens: `claude` (a Claude account, for Claude Code) or `chatgpt` (a ChatGPT account, for Codex). Absent means `claude`, and a writer leaves it out for a Claude profile. |
@@ -43,7 +43,7 @@
 ```json
 {
   "version": 1,
-  "claude": { "profile": "personal", "env": { "CLAUDE_CONFIG_DIR": "/home/me/.claude-personal" } },
+  "claude": { "profile": "personal", "env": { "CLAUDE_CONFIG_DIR": "/home/me/.dotagents/accounts/personal/claude" } },
   "chatgpt": { "profile": "work", "env": { "CODEX_HOME": null } }
 }
 ```

@@ -60,10 +60,10 @@ Run Claude Code from the workspace root, where `AGENTS.md` and `.agents/` are.
 
 Optional: dotagents works the same with one account. Add more only for seats you hold yourself, and read your provider's terms first ([Several accounts and the providers' terms](security.md#several-accounts-and-the-providers-terms)).
 
-One profile per Claude account. Each has a folder of its own, where you sign in once on each side:
+One profile per Claude account. Each has a real folder of its own, `~/.dotagents/accounts/<name>/claude`, where you sign in once on each side. The first one also keeps `~/.claude` as an alias to its folder, so the tools that always read `~/.claude` keep working and its existing login comes along:
 
 ```bash
-dotagents profile add work            # the first keeps ~/.claude and the login already there
+dotagents profile add work            # the first keeps ~/.claude, pointing at its own folder
 dotagents profile add personal        # each other gets a folder of its own
 dotagents login personal              # sign it in, once on each side
 dotagents switch personal             # later: new sessions open in personal, on both sides

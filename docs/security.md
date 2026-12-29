@@ -6,8 +6,8 @@ dotagents handles Claude and ChatGPT logins. Credentials go only to their provid
 
 | What | Where | Who writes it |
 |---|---|---|
-| Each Claude profile's login | `.credentials.json` in its folder, `~/.claude` or `<state>/accounts/<name>/claude` (on macOS, the keychain) | Claude Code, which renews it; `dotagents login`, and `usage` when it renews one that expired |
-| Each ChatGPT profile's login | `auth.json` in its folder, `~/.codex` (or `$CODEX_HOME`) or `<state>/accounts/<name>/codex` | Codex, which renews it; `dotagents login` |
+| Each Claude profile's login | `.credentials.json` in its folder, `<state>/accounts/<name>/claude`; `~/.claude` leads there for the profile assigned to it (on macOS, the keychain) | Claude Code, which renews it; `dotagents login`, and `usage` when it renews one that expired |
+| Each ChatGPT profile's login | `auth.json` in its folder, `<state>/accounts/<name>/codex`; `~/.codex` (or `$CODEX_HOME`) leads there for the profile assigned to it | Codex, which renews it; `dotagents login` |
 | A login being signed in | a temporary folder, deleted at the end | the agent's own sign-in, run by `dotagents login` |
 | Logins from before each account had a folder | `<state>/vault/` (`<state>` is `~/.dotagents`), until `install` moves them | an earlier dotagents |
 | The local API's address and token | `<state>/start.json` | `dotagents start`, taken away when it stops |

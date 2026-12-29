@@ -69,12 +69,6 @@ function checkExpiry(name: string, side: string, login: StoredLogin | null, now:
 }
 
 function verifyLogins(now: Date) {
-  // In WSL ~/.claude must be a folder: Windows reaches it through \\wsl.localhost, which doesn't
-  // follow a Linux link, so the Desktop's Code tab in WSL mode couldn't install its server there.
-  if (sideName() === "WSL" && fs.lstatSync(defaultConfigDir(), { throwIfNoEntry: false })?.isSymbolicLink()) {
-    const real = fs.realpathSync(defaultConfigDir());
-    checkItem(false, `${defaultConfigDir()} is a folder, not a link (to ${real})`, `with every Claude Code closed: rm ${defaultConfigDir()} && mv ${real} ${defaultConfigDir()} && ln -s ${path.basename(defaultConfigDir())} ${real}`);
-  }
   for (const p of claudeProfiles()) {
     checkExpiry(p.name, sideName(), loginIn(p.configDir), now);
     checkSignedOut(p.name, sideName(), p.configDir);
