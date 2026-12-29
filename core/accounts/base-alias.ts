@@ -260,7 +260,7 @@ export function wslBaseAlias(deps: WslDeps = realWslDeps()): BaseAlias {
       if (lstat(base)?.isSymbolicLink()) return linkTargetOf(base);
       const candidates = fstabEntries(deps.readFstab(), base).map((line) => unescapeField(fstabFields(line)[0]));
       const root = deps.mountInfo(base)?.[3];
-      if (root && root.startsWith("/")) candidates.push(unescapeField(root));
+      if (root && path.isAbsolute(root)) candidates.push(unescapeField(root));
       for (const candidate of candidates) {
         if (candidate && deps.sameInode(candidate, base)) return canonical(candidate);
       }

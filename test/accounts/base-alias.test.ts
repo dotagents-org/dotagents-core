@@ -55,7 +55,14 @@ const makeDangling = (base: string, target: string) => {
   fs.rmdirSync(target);
 };
 const leadsTo = (base: string, target: string) =>
-  (fs.lstatSync(base).isSymbolicLink() || fs.statSync(base).isDirectory()) && samePath(fs.realpathSync(base), fs.realpathSync(target));
+  (fs.lstatSync(base).isSymbolicLink() || fs.statSync(base).isDirectory()) && samePath(fs.realpathSync.native(base), fs.realpathSync.native(target));
+const real = (p: string) => {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return p;
+  }
+};
 const claudeProfile = (name: string, dir: string, extra: Partial<Profile> = {}): Profile => ({ name, configDir: dir, color: "#D77655", ...extra });
 const install = (alias?: BaseAlias) => installProfiles(REPO, { desktop: null, ...(alias ? { alias } : {}) });
 const checks = (events: ReturnType<typeof quiet>) => events.filter((e) => e.kind === "check");
@@ -313,7 +320,7 @@ test("a failed move puts the old alias and the moved folder back", async (t) => 
     linkBaseAlias.make(base, old);
     const rename = fs.renameSync;
     const mocked = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
-      if (samePath(String(from), old) && samePath(String(to), dir("work"))) throw new Error("the machine stopped");
+      if (samePath(real(String(from)), real(old)) && samePath(String(to), dir("work"))) throw new Error("the machine stopped");
       return rename(from, to);
     });
     quiet();
@@ -412,7 +419,7 @@ function wslMachine(t: TestContext) {
   return { ...box, fake, alias };
 }
 
-test("fstab entries escape spaces, tabs and backslashes and replace only their own target", () => {
+test("fstab entries escape spaces, tabs and backslashes and replace only their own target", { skip: process.platform === "win32" }, () => {
   const source = "/tmp/with space/back\\slash/tab\there";
   const target = "/tmp/target space";
   const line = fstabLine(source, target);
@@ -499,7 +506,7 @@ test("a WSL alias left as a symlink is converted to a bind mount", (t) => {
   assert.ok(!fs.lstatSync(base).isSymbolicLink());
   assert.ok(alias.reaches(base, target));
   assert.ok(alias.lasts(base, target));
-  assert.equal(fake.mount?.source, fs.realpathSync.native(target));
+  assert.ok(fake.mount && samePath(fake.mount.source, target));
 });
 
 test("a WSL mount that doesn't appear or doesn't go away is reported as a failure", (t) => {
