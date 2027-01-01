@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { TestContext } from "node:test";
-import { linkBaseAlias, setBaseAlias } from "../core/accounts/base-alias.ts";
 import { collect, setRenderer, type Event } from "../core/output/output.ts";
 import { resetState } from "../core/state.ts";
 import type { Skill } from "../core/workspace/skills.ts";
@@ -14,10 +13,6 @@ export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 
 // The tests read the example configuration, never the one installed next to the clone.
 process.env.DOTAGENTS_CONFIG = path.join(REPO, "templates", "config");
-
-// Temporary homes use symlinks or junctions for the agent's own folder, even on WSL, where the real
-// one is a bind mount that needs root.
-setBaseAlias(() => linkBaseAlias);
 
 // Nor to the real state folder (the logs, for one): a folder of their own, gone at the end.
 const testState = fs.mkdtempSync(path.join(os.tmpdir(), "dotagents-state-"));
@@ -53,7 +48,6 @@ export function tempWorkspace(t: TestContext, name = "ws") {
 
 // Fresh counters before each scenario, and nothing printed. Returns the events the run emits.
 export function quiet(overrides: Parameters<typeof resetState>[0] = {}) {
-  setBaseAlias(() => linkBaseAlias);
   resetState(overrides);
   const events: Event[] = [];
   setRenderer(collect(events));

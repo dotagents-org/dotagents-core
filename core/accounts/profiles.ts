@@ -12,8 +12,7 @@ import { type Shortcuts, applyDesktop, powershellShortcuts, removeDesktop, verif
 import { PALETTE, claudeProfiles, type Profile, type ProviderId, findProfile, loadProfiles, moveState, profileArg, profilesFile, providerOf, removeProfile, saveProfile } from "../machine/machine-state.ts";
 import { checkItem, checkWarn, displayPath, report, section } from "../output/output.ts";
 import { state } from "../state.ts";
-import { type BaseAlias, defaultBaseAlias } from "./base-alias.ts";
-import { assignFolders, ensureBaseAlias, folderFor, moveFolders, moveLogins, prepareFolder, requireFolders, syncCurrent, verifyFolder } from "./folders.ts";
+import { assignFolders, folderFor, moveFolders, moveLogins, prepareFolder, requireFolders, syncCurrent, verifyFolder } from "./folders.ts";
 import { providerById, providerFor, providers } from "./providers.ts";
 
 const SAFE_PROFILE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -25,8 +24,6 @@ export const launcherFile = (name: string) => path.join(launcherDir(), isWindows
 
 // The Desktop apps (core/machine/desktop.ts): on Windows by default; the tests pass a fake one everywhere.
 export type DesktopOption = { desktop?: { shortcuts: Shortcuts } | null };
-export type AliasOption = { alias?: BaseAlias };
-export type ProfileOptions = DesktopOption & AliasOption;
 const desktopDefault = () => (isWindows ? { shortcuts: powershellShortcuts } : null);
 
 function applyProfile(repo: string, profile: Profile, desktop: { shortcuts: Shortcuts } | null) {
@@ -51,7 +48,7 @@ function record(profile: Profile, prior: Profile | undefined) {
 // first profile of a provider keeps the one already in the agent's own folder.
 export function setUpProfile(
   repo: string,
-  { name, isDefault = false, color, provider = "claude", desktop = desktopDefault(), alias = defaultBaseAlias() }: { name: string; isDefault?: boolean; color?: string; provider?: string } & ProfileOptions
+  { name, isDefault = false, color, provider = "claude", desktop = desktopDefault() }: { name: string; isDefault?: boolean; color?: string; provider?: string } & DesktopOption
 ) {
   if (!SAFE_PROFILE.test(name)) throw new Error(`'${name}' is not a valid profile name: use lowercase letters, digits and dashes`);
   if (color !== undefined && !HEX.test(color)) throw new Error(`'${color}' is not a color: use #RRGGBB`);
@@ -72,8 +69,6 @@ export function setUpProfile(
     ...(kind === providers()[0] ? {} : { provider: kind.id }),
     ...(isDefault || prior?.default ? { default: true } : {}),
   };
-  const mine = [...own.filter((a) => a.name !== name), profile];
-  ensureBaseAlias(kind, mine.find((a) => samePath(a.configDir, kind.baseDir())), mine, alias);
   prepareFolder(repo, kind, profile.configDir);
   applyProfile(repo, profile, desktop);
   record(profile, prior);
@@ -102,7 +97,7 @@ export const configDirs = () => [...new Set([defaultConfigDir(), ...claudeProfil
 
 // What `install` applies: the agents' own folders, and every profile of this machine, each with its
 // folder, the login an earlier version kept elsewhere moved to it.
-export async function installProfiles(repo: string, { desktop = desktopDefault(), alias = defaultBaseAlias() }: ProfileOptions = {}) {
+export async function installProfiles(repo: string, { desktop = desktopDefault() }: DesktopOption = {}) {
   const moved = moveState();
   if (moved) {
     section("dotagents' folder");
@@ -112,8 +107,6 @@ export async function installProfiles(repo: string, { desktop = desktopDefault()
     provider.beforeMove?.();
     moveFolders(provider, record);
     const assigned = assignFolders(provider);
-    const keeper = assigned.find(({ profile }) => samePath(profile.configDir, provider.baseDir()))?.profile;
-    ensureBaseAlias(provider, keeper, assigned.map((a) => a.profile), alias);
     prepareFolder(repo, provider, provider.baseDir());
     for (const { profile } of assigned) if (!samePath(profile.configDir, provider.baseDir())) prepareFolder(repo, provider, profile.configDir);
     const records = () => assigned.forEach(({ profile, prior }) => samePath(prior.configDir, profile.configDir) || record(profile, prior));
@@ -128,13 +121,13 @@ export const signInHint = (p: Profile) => `sign it in with: dotagents login ${pr
 
 // The profiles' checklist: each one's folder and login, each a different account of its provider, each
 // provider's own checks, and no variable that would sign an agent in as someone else.
-export function verifyProfiles({ desktop = desktopDefault(), alias = defaultBaseAlias() }: ProfileOptions = {}) {
+export function verifyProfiles({ desktop = desktopDefault() }: DesktopOption = {}) {
   section("Profiles");
   for (const provider of providers()) {
     const seen = new Map<string, string>();
     for (const profile of provider.profiles()) {
       if (desktop) verifyDesktop(profile.name, profile.default, provider.desktop);
-      verifyFolder(provider, profile, alias);
+      verifyFolder(provider, profile);
       const account = provider.account(profile);
       if (!account) {
         checkWarn(`${profile.name} isn't signed in`, signInHint(profile));
