@@ -174,33 +174,6 @@ export function elapsedPct(w: UsageWindow, now: Date): number | null {
   return Math.round(Math.max(0, Math.min(100, ((length - (w.resetsAt.getTime() - now.getTime())) / length) * 100)));
 }
 
-// The notices at 70% and 90%, once per crossing: a window notifies when it rises to a level it
-// hadn't reached, and the level is armed again only when the window falls 5 points below it (or
-// resets), so a number moving around 70% doesn't notify every minute. levels: what the caller keeps
-// between calls, the level each window last notified; a profile without fresh data keeps its own.
-export type Alert = { profile: string; window: string; level: "warn" | "high"; pct: number };
-
-export function thresholdAlerts(list: ProfileUsage[], levels: Record<string, number>): { alerts: Alert[]; levels: Record<string, number> } {
-  const next = { ...levels };
-  const alerts: Alert[] = [];
-  for (const a of list) {
-    if (a.state !== "ok") continue;
-    for (const w of a.windows) {
-      const key = `${a.name}/${windowLabel(w)}`;
-      let held = next[key] ?? 0;
-      while (held && w.pct < held - 5) held = held === 90 ? 70 : 0;
-      const reached = w.pct >= 90 ? 90 : w.pct >= 70 ? 70 : 0;
-      if (reached > held) {
-        alerts.push({ profile: a.name, window: windowLabel(w), level: reached === 90 ? "high" : "warn", pct: w.pct });
-        held = reached;
-      }
-      if (held) next[key] = held;
-      else delete next[key];
-    }
-  }
-  return { alerts, levels: next };
-}
-
 // A bar of a fixed width: the used cells, a one-cell gap, the rest of the track. The width is the
 // same at every percentage: something used shows at least one cell, and below 100% the gap and one
 // cell of track stay, so 91% never looks full.
@@ -318,17 +291,6 @@ export function usageLines(list: ProfileUsage[], now: Date): Line[] {
     }
   }
   return lines;
-}
-
-// The face the usage calls for: at the limit (a window from 90%), warn (from 70%, or a pace that
-// runs out before the reset), asleep (no profile with fresh data) or ok.
-export function faceOf(list: ProfileUsage[], now: Date): "limit" | "warn" | "asleep" | "ok" {
-  const live = list.filter((a) => a.state === "ok");
-  if (!live.length) return "asleep";
-  const windows = live.flatMap((a) => a.windows);
-  if (windows.some((w) => w.pct >= 90)) return "limit";
-  if (windows.some((w) => { const p = pace(w, now); return w.pct >= 70 || (p !== null && "runsOutAt" in p); })) return "warn";
-  return "ok";
 }
 
 // The short view, for a status line: one line per profile, the 5h and 7d windows with 8-cell

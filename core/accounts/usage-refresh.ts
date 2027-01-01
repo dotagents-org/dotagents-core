@@ -51,7 +51,7 @@ async function fetchUnlocked(p: Profile, options: UsageOptions): Promise<LiveRes
   return { status: "failed", detail: asked.error };
 }
 
-// usage --refresh, and each tick of the dashboard's server: every provider's profiles. force
+// usage --refresh, and each tick of `dotagents start`: every provider's profiles. force
 // (usage --refresh) asks now the providers that allow it.
 export async function refreshUsage(options: UsageOptions = {}) {
   section("Refresh");
