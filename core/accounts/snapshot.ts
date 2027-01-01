@@ -142,12 +142,12 @@ export function readAll(now: Date, view?: PeerView): ProfileUsage[] {
   return each.slice(1).some((e) => e.list.length) ? list : list.map(({ provider, ...u }) => u);
 }
 
-// The name and the email of a profile's account, or null when it isn't signed in here.
+// The name, the email and the organization (when it has one) of a profile's account, or null when it isn't signed in here.
 function accountOf({ name, provider }: { name: string; provider?: string }) {
   const from = providers().find((p) => p.id === provider);
   const profile = from?.profiles().find((p) => p.name === name);
   const account = profile && from!.account(profile);
-  return account ? { name: account.name, email: account.email } : null;
+  return account ? { name: account.name, email: account.email, ...(account.org ? { org: account.org } : {}) } : null;
 }
 
 // What the start API answers (docs/start-api.md, apiVersion 3), all in one place so a test reads it

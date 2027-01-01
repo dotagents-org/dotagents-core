@@ -42,8 +42,9 @@ export type Login = {
 
 // Who a saved login is, for lists and for telling two profiles' accounts apart. shown: the email,
 // or what stands in for it. plan and seat: the ids the provider gives ("team", "team_standard"),
-// named for people by the labels' plan.
-export type Account = { id: string; email: string; name: string; plan: string | null; seat?: string | null; shown: string };
+// named for people by the labels' plan. org: the name of a shared organization, never a personal
+// account's own.
+export type Account = { id: string; email: string; name: string; plan: string | null; seat?: string | null; org?: string | null; shown: string };
 
 // What the tests put in the place of the real agents: the sign-in command (run in the folder it is
 // given), Codex's commit lock and its daemon.

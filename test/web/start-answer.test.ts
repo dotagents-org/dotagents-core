@@ -112,6 +112,22 @@ test("each profile says whose account it is, in the API and not in usage --json,
   assert.equal(JSON.stringify(usageJson(readAll(NOW), NOW)).includes("@example.com"), false);
 });
 
+test("the organization shows on a Team or Enterprise account only", (t) => {
+  const m = machine(t);
+  m.claude("turing", "#D77655", "uuid-t", "team", true);
+  const org = (organizationType: string, organizationName: unknown = "Example Org") => {
+    put(path.join(m.home, ".claude-turing", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "uuid-t", emailAddress: "turing@example.com", organizationUuid: "uuid-org", organizationType, organizationName } }));
+    const a = startAnswer(NOW);
+    assert.equal(JSON.stringify(a).includes("uuid-org"), false);
+    return a.profiles[0].account;
+  };
+  const without = { name: "", email: "turing@example.com" };
+  assert.deepEqual(org("claude_team"), { ...without, org: "Example Org" });
+  assert.deepEqual(org("claude_enterprise"), { ...without, org: "Example Org" });
+  assert.deepEqual(org("claude_pro"), without, "a personal account's organization is only itself");
+  assert.deepEqual(org("claude_team", null), without);
+});
+
 test("the current profile comes first for each provider, in the API and in usage", (t) => {
   const m = machine(t);
   m.claude("turing", "#D77655", "uuid-t", "team");

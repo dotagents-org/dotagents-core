@@ -18,7 +18,7 @@ import { askClaude, sideProfiles } from "./claude-usage.ts";
 import { ASK_EVERY_MS } from "../usage-record.ts";
 import { readRecord } from "../usage-record.ts";
 import { writePrivate } from "../vault.ts";
-import { type StoredLogin, credentialsIn, loginIn, loginMark, placeLogin, profilePlan, readJson, vaultLogin } from "./claude-store.ts";
+import { type StoredLogin, credentialsIn, loginIn, loginMark, placeLogin, organizationOf, profilePlan, readJson, vaultLogin } from "./claude-store.ts";
 
 // ── When the saved logins expire ─────────────────────────────────────────────────────────────
 // A login lasts a few weeks; Claude Code renews the access token but not past the refresh token's
@@ -135,7 +135,7 @@ const claude: Provider = {
   signIn: { command: "claude auth login", run: claudeSignIn, none: "claude auth login left no login to keep" },
   account(p) {
     const login = loginIn(p.configDir);
-    return login && { id: login.id, email: login.email, name: login.name, ...profilePlan(p), shown: login.email || login.id };
+    return login && { id: login.id, email: login.email, name: login.name, ...profilePlan(p), org: organizationOf(login), shown: login.email || login.id };
   },
   refused: (p) => refusedLogin(p.name, loginIn(p.configDir)),
   dueLogins,

@@ -62,7 +62,7 @@ A profile:
 |---|---|
 | `name`, `color` | The profile's name and its `#RRGGBB` color. |
 | `provider` | `claude` or `chatgpt`. |
-| `account` | Whose account it is: `{ "name", "email" }`, as the provider keeps them with the login on this side, each `""` when not told; `null` when it isn't signed in here. Not in `usage --json`. |
+| `account` | Whose account it is: `{ "name", "email", "org"? }`, as the provider keeps them with the login on this side, `name` and `email` `""` when not told. `org` is the organization's name, only for a Claude Team or Enterprise account; a ChatGPT login tells none. The whole field is `null` when it isn't signed in here. Not in `usage --json`. |
 | `plan` | The plan, or `null` when unknown. Claude: `subscriptionType` in the credentials Claude Code keeps next to the tokens (`.credentials.json` in the profile's folder); only that field is read, and it is `null` where the credentials aren't in a file (the macOS keychain). Codex: the plan the live usage recorded, else `chatgpt_plan_type` in the id_token of its login. |
 | `seat` | Claude only, and only when Claude Code keeps it with the login: the seat type of a Team or Enterprise plan (`seatTier` in `.claude.json`, such as `team_standard`), from the same copy as `plan`. Absent otherwise; OpenAI tells none. |
 | `default` | `true` on the profile whose shortcut opens the provider's standard Desktop app on Windows. Absent on other profiles. |
@@ -76,7 +76,7 @@ A profile:
 | `activity` | `{ working, waiting }`: the profile's running sessions, for a Claude profile, both sides counted. |
 | `error` | Why the last live ask failed; the numbers shown are older than it. |
 
-Nothing in the usage answer carries a token, an account id or the ChatGPT user id; it does carry each account's name and email. `GET /api/sessions` carries more: each session's `accounts` has the Claude account uuid or ChatGPT user id that ran it, and a `label` that may hold an email (`work (me@example.com)`), as `dotagents sessions --json` prints them. That is acceptable for the same reason the rest of the API is: it answers only on `127.0.0.1`, to its own Host, with the token. No token or credential is in it.
+Nothing in the usage answer carries a token, an account id or the ChatGPT user id; it does carry each account's name, email and organization. `GET /api/sessions` carries more: each session's `accounts` has the Claude account uuid or ChatGPT user id that ran it, and a `label` that may hold an email (`work (me@example.com)`), as `dotagents sessions --json` prints them. That is acceptable for the same reason the rest of the API is: it answers only on `127.0.0.1`, to its own Host, with the token. No token or credential is in it.
 
 `current` is `{ "claude": { "profile", "state" } }` and, only when there is at least one ChatGPT profile, `"chatgpt"` with the same shape. Each provider picks, of the current profiles of the two sides, the one with the most urgent avatar state. When the states tie, this side's wins. With none, `profile` is the brand `"dotagents"`, in the most urgent state among all of that provider's profiles (`asleep` with none).
 

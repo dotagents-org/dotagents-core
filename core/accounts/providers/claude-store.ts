@@ -73,6 +73,13 @@ export function profilePlan(p: Profile): { plan: string | null; seat: string | n
   return { plan: login && subscriptionOf(login.text), seat: typeof seat === "string" && seat ? seat : null };
 }
 
+// The name of the organization a Team or Enterprise login belongs to. Null on a personal plan, whose
+// "organization" is only the person's own account under another name.
+export function organizationOf({ account }: StoredLogin): string | null {
+  const { organizationName: name, organizationType: type } = account;
+  return (type === "claude_team" || type === "claude_enterprise") && typeof name === "string" && name ? name : null;
+}
+
 // Names one login's refresh token without keeping it: a short hash, which tells the login a
 // refusal was about from a new one (a sign-in or a renewal brings a new refresh token). Null for
 // credentials without one.
