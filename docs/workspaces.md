@@ -7,12 +7,12 @@ A workspace is a project folder that follows the `.agents/` and `.artifacts/` st
 ```
 app-workspace/            the workspace's own git repository
 ├── .gitignore            lets only the agent files in
-├── AGENTS.md             project instructions, read by Claude Code
+├── AGENTS.md             project instructions, read by both agents
 ├── .agents/              skills (and rules, subagents, hooks when there are any)
 ├── .claude/              links to .agents/, plus settings.json
 ├── .artifacts/           documentation written by agents and people
 │   ├── INDEX.md          map of the project's documents
-│   ├── sessions/ session transcripts
+│   ├── sessions/         session transcripts
 │   └── plans/            plans written before implementing
 ├── app/                  git clone: only the project's own files
 └── api/                  another repository of the same project, if any

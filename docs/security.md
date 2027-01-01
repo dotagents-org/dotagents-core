@@ -6,8 +6,8 @@ dotagents handles Claude and ChatGPT logins. Credentials go only to their provid
 
 | What | Where | Who writes it |
 |---|---|---|
-| Each Claude profile's login | `.credentials.json` in its folder, `<state>/accounts/<name>/claude`; `~/.claude` leads there for the profile assigned to it (on macOS, the keychain) | Claude Code, which renews it; `dotagents login`, and `usage` when it renews one that expired |
-| Each ChatGPT profile's login | `auth.json` in its folder, `<state>/accounts/<name>/codex`; `~/.codex` (or `$CODEX_HOME`) leads there for the profile assigned to it | Codex, which renews it; `dotagents login` |
+| Each Claude profile's login | `.credentials.json` in its folder: `~/.claude` for the account signed in there, `<state>/accounts/<name>/claude` for an added one (on macOS, the keychain) | Claude Code, which renews it; `dotagents login`, and `usage` when it renews one that expired |
+| Each ChatGPT profile's login | `auth.json` in its folder: `~/.codex` (or `$CODEX_HOME`) for the account signed in there, `<state>/accounts/<name>/codex` for an added one | Codex, which renews it; `dotagents login` |
 | A login being signed in | a temporary folder, deleted at the end | the agent's own sign-in, run by `dotagents login` |
 | Logins from before each account had a folder | `<state>/vault/` (`<state>` is `~/.dotagents`), until `install` moves them | an earlier dotagents |
 | The local API's address and token | `<state>/start.json` | `dotagents start`, taken away when it stops |
@@ -34,7 +34,7 @@ Nothing else: no analytics, no crash reports, no update check of the tool itself
 
 `dotagents host` runs the agents' terminals. It listens only on a Unix socket in a folder only you can open (mode `700`), or a named pipe on Windows, never on a network port: whoever reaches it types into your agents. See [the host protocol](host-protocol.md).
 
-`dotagents start` serves the accounts, with the name, email and organization of each, to the dotagents sidebar. It listens only on `127.0.0.1`, answers only requests addressed to itself (so a web page can't reach it by DNS rebinding), and nothing without the random token in `start.json`, which a request carries in a header, never in the address. Three actions write (switch, open the Desktop, refresh); the rest only reads. See [`dotagents start`](commands.md#dotagents-start).
+`dotagents start` serves the accounts, with the name, email and organization of each, to the dotagents sidebar. It listens only on `127.0.0.1`, answers only requests addressed to itself (so a web page can't reach it by DNS rebinding), and nothing without the random token in `start.json`, which a request carries in a header, never in the address. Five actions write (switch, open the Desktop, refresh, archive and delete a session); the rest only reads. See [`dotagents start`](commands.md#dotagents-start).
 
 ## Logs
 
