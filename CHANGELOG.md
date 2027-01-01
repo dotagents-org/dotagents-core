@@ -99,6 +99,7 @@ What changed for someone who updates a clone. The format follows [Keep a Changel
 
 ### Fixed
 
+- **`sessions rm` ends only the session's own process.** A process that took the id of one that had ended could be closed in its place: before ending it, its start is now checked against the session's record, on every system. When that can't be told, nothing is ended or deleted.
 - **A session just closed no longer counts as running.** Where the processes can be seen, only a live one (or a Codex rollout held open) makes a session `running`; before, any session written in the last 10 minutes did, so one just closed couldn't be resumed from the sidebar. `sessions rm` still protects those 10 minutes, and now says it *may still be open*.
 - **Restoring third-party skills names `npx skills install`.** The skills CLI 1.11 renamed `experimental_install` to `install`, without `-y`; `check`'s hint for a skill missing from the lock and the docs now give the new command.
 - **`switch` says what comes next only when a slot changed.** A ChatGPT profile already in the slot, whose renewed login went to the vault or whose daemon restarted, no longer ends with the line about restarting the open Codex sessions.

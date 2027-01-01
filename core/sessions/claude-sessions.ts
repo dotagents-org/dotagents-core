@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { promptText } from "../../skills/archive/scripts/archive-session.ts";
-import { type ProcessProbe, defaultConfigDir, runningProcess } from "../claude-code.ts";
+import { type ProcessProbe, type StartProbe, defaultConfigDir, processStart, runningProcess } from "../claude-code.ts";
 import { type Peer, claudeProfiles, loadMachine } from "../machine/machine-state.ts";
 import { report } from "../output/output.ts";
 import { state } from "../state.ts";
@@ -210,15 +210,26 @@ export const sessionFiles = (s: Pick<Session, "id" | "file" | "configDir">) => [
 ];
 
 // Ends a Claude Code process: asks it to stop, waits up to 5 seconds for it to go (it writes its
-// transcript as it closes), then kills it. False when it was already gone.
-export type ProcessStopper = (pid: number) => boolean;
-export const stopProcess: ProcessStopper = (pid) => {
-  const alive = () => runningProcess(pid);
-  if (!alive()) return false;
+// transcript as it closes), then kills it. "gone" when the session's process had already ended, its id
+// perhaps another program's by now; "unsure" when that can't be told, and then nothing is ended.
+export type ProcessStopper = (pid: number, sessionId: string) => "stopped" | "gone" | "unsure";
+export const stopProcess = (pid: number, sessionId: string, dirs = runningDirs(), startOf: StartProbe = processStart): ReturnType<ProcessStopper> => {
+  const records = dirs.map((dir) => path.join(dir, "sessions", `${pid}.json`)).filter((file) => fs.existsSync(file)).map(readRecord);
+  const record = records.find((r) => r?.sessionId === sessionId);
+  if (!record) return records.includes(null) ? "unsure" : "gone";
+  const procStart = typeof record.procStart === "string" ? record.procStart : undefined;
+  const alive = () => runningProcess(pid, procStart);
+  if (!alive()) return "gone";
+  // Only Linux checks procStart: elsewhere, a process that started after the session did isn't its own
+  if (process.platform !== "linux" || !procStart) {
+    const at = startOf(pid);
+    if (at === null || typeof record.startedAt !== "number") return "unsure";
+    if (at > record.startedAt) return "gone";
+  }
   try {
     process.kill(pid, "SIGTERM");
   } catch {
-    return false;
+    return alive() ? "unsure" : "gone";
   }
   const tick = new Int32Array(new SharedArrayBuffer(4));
   for (let waited = 0; waited < 5_000 && alive(); waited += 100) Atomics.wait(tick, 0, 0, 100);
@@ -229,8 +240,17 @@ export const stopProcess: ProcessStopper = (pid) => {
       // Gone meanwhile.
     }
   }
-  return true;
+  return "stopped";
 };
+
+// What a sessions/<pid>.json says of its process; null while it is being rewritten.
+function readRecord(file: string): Record<string, unknown> | null {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
 
 // Deletes a Claude Code session's files, and its project folder when nothing else is left in it.
 // A running session, or one written in the last RECENT_MS, is refused unless evenRunning: then its
@@ -243,7 +263,14 @@ export function deleteClaudeSession(s: Session, evenRunning: boolean, stop: Proc
   }
   if (s.running && s.pid !== null) {
     if (state.dryRun) report("would update", s.file, `would end its Claude Code (process ${s.pid})`);
-    else if (stop(s.pid)) report("updated", s.file, `ended its Claude Code (process ${s.pid})`);
+    else {
+      const ended = stop(s.pid, s.id);
+      if (ended === "unsure") {
+        report("skipped", s.file, `can't tell whether process ${s.pid} is still its Claude Code; close it first`);
+        return false;
+      }
+      if (ended === "stopped") report("updated", s.file, `ended its Claude Code (process ${s.pid})`);
+    }
   }
   for (const target of sessionFiles(s)) {
     if (!fs.existsSync(target)) continue;

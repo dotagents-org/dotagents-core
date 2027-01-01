@@ -2,6 +2,7 @@
 // The user level lives in a config folder: ~/.claude, or the folder CLAUDE_CONFIG_DIR names for
 // another account. The project level lives in the workspace.
 
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -78,6 +79,20 @@ export const runningProcess: ProcessProbe = (pid, procStart) => {
   } catch {
     return false;
   }
+};
+
+// When a process started, in milliseconds, as the system tells it; null when it can't be asked. Slow on
+// Windows, so only for the process about to be ended.
+export type StartProbe = (pid: number) => number | null;
+
+export const processStart: StartProbe = (pid) => {
+  const [command, args] =
+    process.platform === "win32"
+      ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`]]
+      : ["ps", ["-o", "lstart=", "-p", String(pid)]];
+  const { stdout } = spawnSync(command as string, args as string[], { encoding: "utf8", timeout: 15_000, windowsHide: true, env: { ...process.env, LC_ALL: "C" } });
+  const at = Date.parse((stdout ?? "").trim());
+  return Number.isNaN(at) ? null : at;
 };
 
 export function sessionActivity(configDir: string, running: ProcessProbe = runningProcess): Activity {

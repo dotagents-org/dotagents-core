@@ -2,14 +2,14 @@
 // into a project's .artifacts/sessions/, and deleting everything a session leaves.
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { type Peer, machineFile, saveMachine } from "../../core/machine/machine-state.ts";
 import { codexRunning, openRollouts } from "../../core/sessions/codex-sessions.ts";
-import { type ConfigDir, type Session, deleteSession, fromPeer, listSessions, parseRunningIds, projectSlug, sessionFiles, sessionSource, sessionSources } from "../../core/sessions/sessions.ts";
+import { type ConfigDir, type Session, deleteSession, fromPeer, listSessions, parseRunningIds, projectSlug, sessionFiles, sessionSource, sessionSources, stopProcess } from "../../core/sessions/sessions.ts";
 
 test("peer running ids ignore non-id lines and CRLF", () => {
   assert.deepEqual([...parseRunningIds("noise\r\nAAAAAAAA-0000-0000-0000-000000000001\r\n bbbbbbbb-0000-0000-0000-000000000002 \r\n")], ["AAAAAAAA-0000-0000-0000-000000000001", "bbbbbbbb-0000-0000-0000-000000000002"]);
@@ -186,7 +186,7 @@ test("a running session, once confirmed, has its Claude Code ended and then its 
   assert.equal(live.pid, 100);
 
   const stopped: number[] = [];
-  const stop = (pid: number) => (stopped.push(pid), true);
+  const stop = (pid: number) => (stopped.push(pid), "stopped" as const);
   quiet({ dryRun: true });
   assert.ok(deleteSession(live, { evenRunning: true, stop }));
   state.dryRun = false;
@@ -199,6 +199,52 @@ test("a running session, once confirmed, has its Claude Code ended and then its 
   assert.ok(deleteSession(live, { evenRunning: true, stop }));
   assert.deepEqual(stopped, [100]);
   for (const target of sessionFiles(live)) assert.ok(!fs.existsSync(target), `${target} is gone`);
+});
+
+test("a session whose process can't be told for sure is kept whole", (t) => {
+  const s = setup(t);
+  session(s.here, "live", lines(s.ws, "live"));
+  fs.mkdirSync(path.join(s.here.dir, "sessions"));
+  fs.writeFileSync(path.join(s.here.dir, "sessions", "100.json"), JSON.stringify({ pid: 100, sessionId: "live" }));
+  const [live] = listSessions({ dirs: [s.here], running: () => true });
+  const events = quiet();
+  assert.equal(deleteSession(live, { evenRunning: true, stop: () => "unsure" }), false);
+  assert.ok(fs.existsSync(live.file));
+  assert.match(JSON.stringify(events), /close it first/);
+});
+
+test("only the session's own process is ended, never another program that has its id now", async (t) => {
+  const s = setup(t);
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  t.after(() => child.kill("SIGKILL"));
+  await new Promise((resolve) => child.once("spawn", resolve));
+  const pid = child.pid!;
+  const file = path.join(s.here.dir, "sessions", `${pid}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const record = (fields: object) => fs.writeFileSync(file, JSON.stringify({ pid, sessionId: "live", ...fields }));
+  const alive = () => child.exitCode === null && child.signalCode === null;
+
+  // Without procStart (or off Linux) the system says when it started, compared with the session's start
+  record({ startedAt: Date.now() - HOUR });
+  assert.equal(stopProcess(pid, "live", [s.here.dir]), "gone", "it started after the session");
+  record({ startedAt: Date.now() + HOUR });
+  assert.equal(stopProcess(pid, "live", [s.here.dir], () => null), "unsure", "the system didn't say");
+  assert.equal(stopProcess(pid, "other", [s.here.dir]), "gone", "the process runs another session now");
+  fs.writeFileSync(file, "{");
+  assert.equal(stopProcess(pid, "live", [s.here.dir]), "unsure", "the record is being rewritten");
+  if (process.platform === "linux") {
+    record({ startedAt: Date.now() + HOUR, procStart: "1" });
+    assert.equal(stopProcess(pid, "live", [s.here.dir]), "gone", "another start time");
+  }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(alive(), "nothing was ended so far");
+
+  record({ startedAt: Date.now() });
+  assert.equal(stopProcess(pid, "live", [s.here.dir]), "stopped");
+  await exited;
+  fs.rmSync(file);
+  assert.equal(stopProcess(pid, "live", [s.here.dir]), "gone");
 });
 
 test("the other side is asked once which sessions it runs, and a side that can't say is marked unchecked", (t) => {
