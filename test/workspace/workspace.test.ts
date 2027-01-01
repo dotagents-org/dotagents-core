@@ -17,13 +17,13 @@ const read = (...parts: string[]) => fs.readFileSync(path.join(...parts), "utf8"
 test("an empty folder becomes a workspace that passes the checklist", async (t) => {
   const ws = tempWorkspace(t, "app-workspace");
   quiet();
-  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["move-sessions"]));
+  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["orchestrate"]));
   assert.equal(state.problems, 0);
 
   assert.match(read(ws, "AGENTS.md"), /^# app\n/);
   assert.ok(!fs.existsSync(path.join(ws, "CLAUDE.md"))); // Claude Code reads AGENTS.md directly
   assert.equal(JSON.parse(read(ws, ".claude", "settings.json")).plansDirectory, ".artifacts/plans");
-  assert.ok(fs.lstatSync(path.join(ws, ".agents", "skills", "move-sessions")).isSymbolicLink());
+  assert.ok(fs.lstatSync(path.join(ws, ".agents", "skills", "orchestrate")).isSymbolicLink());
   assert.ok(fs.existsSync(path.join(ws, ".artifacts", "sessions")));
   assert.ok(fs.existsSync(path.join(ws, ".artifacts", "plans")));
   assert.match(read(ws, ".artifacts", "INDEX.md"), /\[AGENTS\.md\]\(\.\.\/AGENTS\.md\)/);
@@ -74,9 +74,9 @@ test("the old session-archives/ folder and session-archive link become sessions/
 test("applying twice changes nothing the second time", async (t) => {
   const ws = tempWorkspace(t);
   quiet();
-  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["move-sessions"]));
+  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["orchestrate"]));
   quiet();
-  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["move-sessions"]));
+  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["orchestrate"]));
   assert.equal(state.counts.created, undefined);
   assert.equal(state.counts.updated, undefined);
   assert.ok((state.counts.ok ?? 0) > 0);
@@ -85,7 +85,7 @@ test("applying twice changes nothing the second time", async (t) => {
 test("a dry run leaves the folder untouched", async (t) => {
   const ws = tempWorkspace(t);
   quiet({ dryRun: true });
-  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["move-sessions"]));
+  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["orchestrate"]));
   assert.deepEqual(fs.readdirSync(ws), []);
   assert.ok((state.counts["would create"] ?? 0) > 0);
 });
@@ -111,10 +111,10 @@ test("your own AGENTS.md is never overwritten", async (t) => {
 test("a copied skill instead of a link fails the checklist", async (t) => {
   const ws = tempWorkspace(t);
   quiet();
-  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["move-sessions"]));
-  const link = path.join(ws, ".agents", "skills", "move-sessions");
+  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["orchestrate"]));
+  const link = path.join(ws, ".agents", "skills", "orchestrate");
   removeLink(link); // as the core does: fs.rmSync on a link to a folder throws in Node 24.0 to 24.2
-  fs.cpSync(path.join(REPO, "skills", "move-sessions"), link, { recursive: true });
+  fs.cpSync(path.join(REPO, "skills", "orchestrate"), link, { recursive: true });
 
   quiet();
   verifyWorkspace(REPO, ws);
@@ -151,7 +151,7 @@ test("the root becomes the workspace's own repository, where only the agent file
   git(app, "init", "-q");
   fs.writeFileSync(path.join(app, "main.py"), "print('hi')\n");
   quiet();
-  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["move-sessions"]));
+  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["orchestrate"]));
   assert.ok(fs.existsSync(path.join(ws, ".git")));
   assert.match(read(ws, ".gitignore"), /^# dotagents workspace/);
   const status = git(ws, "status", "--porcelain", "--untracked-files=all").stdout;
@@ -191,7 +191,7 @@ test("when the workspace is a git repository, the agent files stay out of it", a
   const ws = tempWorkspace(t);
   git(ws, "init", "-q");
   quiet();
-  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["move-sessions"]));
+  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["orchestrate"]));
   assert.equal(git(ws, "status", "--porcelain").stdout, "");
 
   quiet();
@@ -208,7 +208,7 @@ async function initializedRepo(t: TestContext, name = "app") {
   git(dir, "add", "main.py");
   git(dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init");
   quiet();
-  await applyWorkspace(REPO, dir, resolveSkills(REPO, ["move-sessions"]));
+  await applyWorkspace(REPO, dir, resolveSkills(REPO, ["orchestrate"]));
   return dir;
 }
 
@@ -223,13 +223,13 @@ test("wrapping a repository moves it into <name>-workspace with the agent files 
   assert.equal(read(moved, "main.py"), "print('hi')\n");
   assert.equal(git(moved, "status", "--porcelain").stdout, "");
   assert.ok(!fs.existsSync(path.join(moved, "AGENTS.md")));
-  assert.ok(fs.lstatSync(path.join(ws, ".agents", "skills", "move-sessions")).isSymbolicLink());
+  assert.ok(fs.lstatSync(path.join(ws, ".agents", "skills", "orchestrate")).isSymbolicLink());
   assert.ok(fs.existsSync(path.join(ws, ".artifacts", "INDEX.md")));
   assert.doesNotMatch(read(moved, ".git", "info", "exclude"), /dotagents/);
   assert.match(read(ws, "AGENTS.md"), /- `app\/`/);
 
   quiet();
-  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["move-sessions"]));
+  await applyWorkspace(REPO, ws, resolveSkills(REPO, ["orchestrate"]));
   quiet();
   verifyWorkspace(REPO, ws);
   assert.equal(state.problems, 0);

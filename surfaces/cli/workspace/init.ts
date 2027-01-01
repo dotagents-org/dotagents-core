@@ -72,7 +72,7 @@ async function afterWrap(ctx: Context, ws: string) {
   const say = (text: string) => (fancy ? line(dim(text)) : console.log(text));
   if (fancy) line();
   say(`Your terminal is still in the old folder: cd "${displayPath(ws)}"`);
-  say("Past agent sessions are listed under the old path: the move-sessions skill brings them along.");
+  say("Past agent sessions stay listed under the old path.");
   // On Windows code is a .cmd, which only a shell runs: one line, since Node warns about arguments
   // passed apart to a shell (a Windows path can't hold a double quote)
   const isWindows = process.platform === "win32";

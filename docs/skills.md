@@ -50,7 +50,6 @@ A third-party skill that isn't in the catalog can still be installed by hand wit
 
 | Skill | What it does |
 |---|---|
-| [move-sessions](../skills/move-sessions/SKILL.md) | Makes past Claude Code conversations follow a project folder that moved, so Claude Code lists them again from the new folder. |
 | [archive](../skills/archive/SKILL.md) | Writes the transcript of a Claude Code or Codex session to `.artifacts/sessions/`. |
 | [orchestrate](../skills/orchestrate/SKILL.md) | Hands a task to another Claude Code or Codex agent with `dotagents agent`, and brings its answer back. |
 

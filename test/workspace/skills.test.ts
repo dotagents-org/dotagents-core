@@ -12,30 +12,30 @@ import { REPO, fakeInstaller, fakeThirdParty, quiet, tempWorkspace, withConfig }
 
 test("own skills and registered third-party skills come from one list", () => {
   const all = listSkills(REPO);
-  const own = all.find((s) => s.name === "move-sessions")!;
+  const own = all.find((s) => s.name === "orchestrate")!;
   assert.equal(own.kind, "own");
-  assert.ok(own.description.startsWith("Makes past Claude Code conversations"));
+  assert.ok(own.description.startsWith("Hand a task to another"));
   const catalog = JSON.parse(fs.readFileSync(catalogFile(REPO), "utf8")).skills;
   for (const entry of catalog) assert.equal(all.find((s) => s.name === entry.name)?.kind, "third-party");
 });
 
 test("names resolve to skills of either kind", () => {
-  const [own, third] = resolveSkills(REPO, ["move-sessions", "humanizer"]);
+  const [own, third] = resolveSkills(REPO, ["orchestrate", "humanizer"]);
   assert.equal(own.kind, "own");
   assert.equal(third.kind, "third-party");
   assert.equal(third.source, "blader/humanizer");
 });
 
 test("an unknown name fails and lists what exists", () => {
-  assert.throws(() => resolveSkills(REPO, ["not-a-skill"]), /Unknown skill: not-a-skill\. Available: .*move-sessions/);
+  assert.throws(() => resolveSkills(REPO, ["not-a-skill"]), /Unknown skill: not-a-skill\. Available: .*orchestrate/);
 });
 
 test("skillsIn reports linked own skills and installed third-party ones", async (t) => {
   const ws = tempWorkspace(t);
   quiet();
-  await applySkills(ws, [...resolveSkills(REPO, ["move-sessions"]), fakeThirdParty], { installer: fakeInstaller });
+  await applySkills(ws, [...resolveSkills(REPO, ["orchestrate"]), fakeThirdParty], { installer: fakeInstaller });
   // fake-skill isn't in the catalog, so only the known skill counts.
-  assert.deepEqual(skillsIn(REPO, ws), ["move-sessions"]);
+  assert.deepEqual(skillsIn(REPO, ws), ["orchestrate"]);
 });
 
 test("the author's description is read whole, also from a block scalar", () => {
@@ -142,7 +142,7 @@ test("DOTAGENTS_CONFIG points the configuration at a folder of your own", (t) =>
   fs.writeFileSync(path.join(mine, "skills", "third-party-skills.json"), JSON.stringify({ skills: [] }));
   withConfig(t, mine);
   // The skills dotagents brings come along; one of yours with the same name takes its place.
-  assert.deepEqual(listSkills(REPO).map((s) => s.name), ["archive", "mine-only", "move-sessions", "orchestrate"]);
+  assert.deepEqual(listSkills(REPO).map((s) => s.name), ["archive", "mine-only", "orchestrate"]);
   assert.equal(listSkills(REPO).find((s) => s.name === "archive")?.source, path.join(REPO, "skills", "archive"));
   writeSkill(path.join(mine, "skills"), "archive", "My own take.");
   assert.equal(listSkills(REPO).find((s) => s.name === "archive")?.source, path.join(mine, "skills", "archive"));
