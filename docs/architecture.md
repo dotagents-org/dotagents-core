@@ -144,7 +144,7 @@ uvx --from cairosvg==2.7.1 cairosvg assets/claude-<name>.svg -o /tmp/icon.png -W
 uv run --no-project --with pillow==12.0.0 python -c "from PIL import Image; Image.open('/tmp/icon.png').save('assets/claude-<name>.ico', sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])"
 ```
 
-**Adding a command:** write `surfaces/cli/<group>/<name>.ts` (`accounts`, `workspace` or `machine`, its group in the help) exporting a `Command` (name, usage, summary, group, `run`), add it to `COMMANDS` in `cli.ts` (the order is the help's order), and describe it in [Commands](commands.md) and in the table of the README.
+**Adding a command:** write `surfaces/cli/<group>/<name>.ts` (`accounts`, `workspace` or `machine`, its group in the help) exporting a `Command` (name, usage, summary, group, `run`), add it to `COMMANDS` in `cli.ts` (the order is the help's order), and describe it in [Commands](commands.md).
 
 **Adding a rule to the workspace standard:**
 
@@ -152,4 +152,4 @@ uv run --no-project --with pillow==12.0.0 python -c "from PIL import Image; Imag
 2. Add a test in `test/workspace/workspace.test.ts`.
 3. Describe the rule in `standards/` and in [What init creates](workspaces.md#what-init-creates) and [What check verifies](workspaces.md#what-check-verifies).
 
-**After changing a command,** update [commands.md](commands.md), and the summary table in the [README](../README.md#commands-at-a-glance) when the command list changes.
+**After changing a command,** update [commands.md](commands.md).
