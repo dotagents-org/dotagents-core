@@ -5,11 +5,10 @@
   </picture>
 </p>
 
-<p align="center"><b>Shared configuration for Claude Code and Codex.<br>Your Claude and ChatGPT accounts, switched in place and watched live.</b></p>
+<p align="center"><b>A command line, a local API and a terminal host for Claude Code and Codex.<br>One configuration repository, applied to every machine and workspace.</b></p>
 
 <p align="center">
-  <a href="#features">Features</a>&nbsp;&nbsp;&nbsp;
-  <a href="#how-it-works">How it works</a>&nbsp;&nbsp;&nbsp;
+  <a href="#architecture">Architecture</a>&nbsp;&nbsp;&nbsp;
   <a href="#quick-start">Quick start</a>&nbsp;&nbsp;&nbsp;
   <a href="#commands-at-a-glance">Commands</a>&nbsp;&nbsp;&nbsp;
   <a href="docs/README.md">Documentation</a>&nbsp;&nbsp;&nbsp;
@@ -24,96 +23,58 @@
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-171717">
 </p>
 
-Claude Code and Codex read their configuration from your home folder on each machine, and from `CLAUDE.md`, `AGENTS.md` and `.claude/` in each project. Across a few projects and two machines, the copies drift: the same skill pasted into several projects, an instruction fixed on one machine and forgotten on the other, agent files leaking into the project's git. With more than one seat it gets worse: one login per machine at a time, and nowhere that says how much of each plan is left.
+Claude Code and Codex read their configuration from the home folder of each machine and from files in each project. Copies of it drift apart, and agent files end up in the project's git. dotagents keeps the configuration in one git repository of yours and applies it: instructions, rules and settings to `~/.claude` and `~/.codex`, standards and skills to each workspace.
 
-dotagents keeps that configuration in a git repository of your own and applies it everywhere: global instructions, rules and settings on each machine, and the standards and skills in each workspace. It also switches Claude and ChatGPT logins in place and shows each account's usage, in the terminal and in the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar).
+It also runs the agents' terminals for the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) in VS Code, lists and deletes the conversations of both agents, lets one agent hand a task to another, and reads how much of your Claude and ChatGPT plans is used.
 
-> [!TIP]
-> **Recommended: the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) in VS Code.** It runs Claude Code and Codex in the secondary sidebar, in sessions that survive a reload, with your accounts next to them: their usage and state at a glance, the current one in the status bar, the switch a click away. Everything here also works from the terminal alone.
-
-## Features
-
-**Configuration**
-
-- **One source of truth.** Instructions, rules, settings and skills are written once, in your configuration, and reach every machine and workspace.
-- **Machine setup in one command.** `dotagents install` writes the global configuration where Claude Code and Codex look for it, on Windows, Linux (WSL included) and macOS.
-- **Your configuration, in its own repository.** `dotagents-config` next to the clone, `config/` inside a fork, or any folder named by `DOTAGENTS_CONFIG`.
-
-**Workspaces**
-
-- **Projects stay clean.** The `AGENTS.md`, the skills and the documentation go in a folder that wraps the project's repositories, so no agent file lands in the project's git history, not even a `.gitignore` rule.
-- **Skills, yours and other people's.** Your own skills are linked, so an edit is live everywhere at once; third-party ones come from a catalog and install through [`npx skills`](https://skills.sh).
-- **A checklist you can run.** `dotagents check` verifies a workspace against the standards and exits non-zero when something is off.
-- **Sessions of both agents.** `dotagents sessions` lists Claude Code's and Codex's conversations on both sides of the machine, with the account of each, and `sessions rm` deletes them. The `archive` skill, run inside a session, writes it to `.artifacts/sessions/`.
-
-**Claude and ChatGPT accounts**
-
-- **A folder per account.** Each account stays signed in in a folder of its own, so two work at the same time, and `dotagents switch` chooses the one new sessions open in, on one side of the machine or both. Conversations, skills and configuration are shared: a conversation goes on in another account.
-- **Usage, live.** The 5-hour and weekly windows of every account, with a projection to the reset, read from either side of the machine. Claude adds per-model windows when there are any; ChatGPT's usage comes through the Codex app-server.
-- **What 1% costs.** `usage --spend` relates each window's % to the tokens your sessions spent, from Claude Code's transcripts and Codex's rollouts: in dollars at the API's prices for Claude, in tokens for ChatGPT, by model and by folder.
-- **Logins kept alive.** `login --all` signs in again every Claude login about to run out and every login refused or not signed in yet. `doctor` checks Node, Claude Code, Codex and every login, on both sides.
-- **A Desktop app per profile** on Windows, Claude Desktop or the ChatGPT app, with the profile's icon and its own taskbar button.
-
-**Everywhere**
-
-- **Safe to run again.** Every action is idempotent and takes `--dry-run`; a file you wrote is never overwritten without a backup.
-
-## How it works
-
-Three repositories, each with one job. Your configuration says what you want. dotagents-core applies it, and keeps the logic of the accounts in `core/`, which two surfaces use: the command line and a local API. The sidebar draws what that API serves.
+## Architecture
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/family-dark.svg">
-    <img alt="dotagents-core reads your dotagents-config; its core is used by the command line and by the local API of dotagents start, which the dotagents sidebar reads over HTTP" src="assets/readme/family-light.svg" width="840">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-dark.png">
+    <img alt="The terminal calls surfaces/cli; the sidebar calls surfaces/web over HTTP and dotagents host over a socket; all three use core/, which reads dotagents-config, writes ~/.claude, ~/.codex and the workspaces, and asks Anthropic and OpenAI for usage" src="assets/readme/architecture-light.png" width="820">
   </picture>
 </p>
 
-`install` applies your configuration to each side of the machine; `new` and `init` apply the standards to a workspace.
+The sources are TypeScript, run directly by Node 24 with no build step. `core/` holds the data and the actions and draws nothing. Each surface uses `core/` and never another surface; `test/boundaries.test.ts` fails when an import breaks that.
+
+| Process | Lifetime | Reached through |
+|---|---|---|
+| `dotagents <command>` | one run | arguments; `--json` on `usage`, `sessions` and `agent list` |
+| `dotagents start` | one per side of the machine, until stopped | HTTP on `127.0.0.1`, a token per server, server-sent events ([the start API](docs/start-api.md)) |
+| `dotagents host` | one per side, until no session or window is left | a Unix socket or a named pipe, one JSON message per line ([the host protocol](docs/host-protocol.md)) |
+
+A *side* is an operating system with its own home folder: on Windows with WSL there are two, each with its own clone, logins and processes. The state is in `~/.dotagents` (or `$DOTAGENTS_STATE_DIR`): format-versioned JSON, checked when read, so a broken file stops the command instead of being overwritten.
+
+### What `install` writes
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/how-it-works-dark.svg">
-    <img alt="dotagents install writes your configuration to ~/.claude and ~/.codex; dotagents new or init applies the standards to a workspace" src="assets/readme/how-it-works-light.svg" width="760">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/install-dark.png">
+    <img alt="install generates ~/.claude/CLAUDE.md from the instructions and the platform notes, links ~/.claude/rules, copies settings.json, merges keys into ~/.claude.json and generates ~/.codex/AGENTS.md from the instructions and every rule" src="assets/readme/install-light.png" width="780">
   </picture>
 </p>
 
-### Inside a workspace
+Codex has no rules folder, so its `AGENTS.md` carries the rules after the instructions. A settings copy you changed with `/config` is kept, and `settings pull` brings the change back to the repository. A file dotagents didn't generate is backed up before it is replaced. Details in [Global configuration](docs/global-configuration.md).
 
-Codex reads `.agents/skills`, and Claude Code reaches the same folder through the `.claude/skills` link. Your own skills are links to your configuration or to the tool; third-party skills are installed copies, pinned in `skills-lock.json`.
+### What a workspace is
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/workspace-skills-dark.svg">
-    <img alt="Claude Code reads .claude/skills, a link to .agents/skills/, where your skills link to the clone and third-party ones are pinned copies" src="assets/readme/workspace-skills-light.svg" width="820">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/workspace-dark.png">
+    <img alt="Claude Code reads AGENTS.md and .claude/, whose folders link to .agents/; Codex reads AGENTS.md and .agents/; your skills are linked there and third-party ones are copied; the project's clone is a subfolder with no agent file" src="assets/readme/workspace-light.png" width="780">
   </picture>
 </p>
 
-### Keeping the project's git clean
+A workspace wraps the project's repositories, so the agent files are never inside them. `new` creates one from a git URL, `init` applies the standards to a folder that exists, and `check` verifies them and exits non-zero when one is broken. Skills are installed per workspace, not per machine. The layout and its rules are in [Workspaces](docs/workspaces.md), and the standards in [standards/](standards/).
 
-The agent files live next to the repositories, never inside them. `new` clones straight into that layout, and `init` offers to move a repository already on disk:
+### Agents that start agents
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/git-clean-dark.svg">
-    <img alt="dotagents init: a plain folder gets the standards in place; a repository is moved into a workspace (recommended) or kept where it is, with the agent files hidden by .git/info/exclude" src="assets/readme/git-clean-light.svg" width="820">
-  </picture>
-</p>
+`dotagents agent start claude|codex` gives a task to another agent and prints an id; `wait` prints the answer, `send` continues the conversation and `stop` ends it. From a session of the sidebar, the new agent opens as a session under that one; elsewhere it runs in the background through `claude -p` or `codex exec`. The `orchestrate` skill teaches an agent when to use it ([`dotagents agent`](docs/commands.md#dotagents-agent)).
 
-### Several accounts, one view
+### Accounts and usage
 
-dotagents uses the accounts already signed in in `~/.claude` and `~/.codex`, one per provider, with nothing to add: their name, e-mail and plan come from the login. A profile is for another account you hold. It has a folder of its own, `~/.dotagents/accounts/<name>/` (`claude` or `codex`), with the conversations, the skills and the configuration shared, so history is the same whichever is in use. `switch` chooses the account new sessions open in, on one side of the machine or both; the sessions already open stay in theirs. `usage` and the sidebar show what each account has used, asked of Anthropic or OpenAI. On Windows, each profile also gets its own Desktop app.
-
-One account is enough: everything works the same with a single profile. More than one is for a person who holds several seats in their own name, under each provider's terms; see [Several accounts and the providers' terms](docs/security.md#several-accounts-and-the-providers-terms).
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/accounts-dark.svg">
-    <img alt="Profiles work (Claude) and work-gpt (ChatGPT), each in a folder of its own; switch chooses the one new sessions open in on WSL and Windows; the live usage shows in dotagents usage and, through dotagents start, in the dotagents sidebar" src="assets/readme/accounts-light.svg" width="840">
-  </picture>
-</p>
-
-In VS Code, the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) shows each account's usage. In the terminal, the same numbers:
+dotagents uses the accounts signed in in `~/.claude` and `~/.codex`, one per provider, with nothing to add. Claude's usage comes from Anthropic's OAuth usage endpoint and ChatGPT's from the official `codex app-server`; each login goes only to its own provider ([Security](docs/security.md)). `usage --spend` relates each window's percentage to the tokens in the local transcripts.
 
 <p align="center">
   <picture>
@@ -122,61 +83,39 @@ In VS Code, the [dotagents sidebar](https://github.com/dotagents-org/dotagents-s
   </picture>
 </p>
 
-### Two machines, one setup
+More accounts are optional: `profile add` gives each one a folder of its own, and `switch`, always by hand, chooses the one new sessions open in ([several accounts](docs/getting-started.md#several-accounts)).
 
-The command runs from your clone, so an edit there is live at once on that machine; the other machine catches up with one command.
+### Guarantees and limits
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/two-machines-dark.svg">
-    <img alt="Machine A pushes to GitHub; Machine B runs dotagents update --all" src="assets/readme/two-machines-light.svg" width="820">
-  </picture>
-</p>
+- Every action is idempotent, and every command that changes something takes `--dry-run`.
+- There is no telemetry. Tokens are masked in the logs.
+- On macOS, Claude Code keeps its login in the Keychain, which dotagents doesn't read: the configuration and the workspaces work there, Claude's usage and account don't.
+- There is no release yet. The command runs from your clone, and `dotagents update` pulls it.
 
 ## Quick start
 
-You need Node.js 24+ and git. Copy [`templates/config/`](templates/config/) into a repository of your own named `dotagents-config` and make it yours (start with `global/instructions.md`), then, once per machine, clone both into a `dotagents/` folder:
+You need Node.js 24+ and git. Copy [`templates/config/`](templates/config/) into a repository of your own named `dotagents-config` and make it yours, starting with `global/instructions.md`. Then, once per side:
 
 ```bash
 git clone git@github.com:<you>/dotagents-config.git dotagents/dotagents-config
-git clone git@github.com:dotagents-org/dotagents-core.git dotagents/dotagents-core
+git clone https://github.com/dotagents-org/dotagents-core.git dotagents/dotagents-core
 cd dotagents/dotagents-core
 npm install && npm link # the `dotagents` command, pointing to this clone
-dotagents install # global instructions, rules and settings
+dotagents install --dry-run # what it would write
+dotagents install
+dotagents doctor # Node, Claude Code, Codex and the logins, on both sides
 ```
 
-Then set up a project:
+Then a project:
 
 ```bash
 cd ~/projects
 dotagents new git@github.com:me/app.git # app-workspace/ with app/ inside; asks which skills to use
-cd app-workspace # run Claude Code here
+cd app-workspace # run Claude Code or Codex here
+dotagents check
 ```
 
-The result:
-
-```
-app-workspace/
-├── AGENTS.md             project instructions
-├── .agents/skills/       the skills this project uses
-├── .claude/              links to .agents/, plus settings.json
-├── .artifacts/           plans, session transcripts, docs written by agents and people
-└── app/                  the git clone: only the project's own files
-```
-
-With a second Claude account:
-
-```bash
-dotagents profile add work # a folder of its own; the first account stays in ~/.claude
-dotagents login work # once on each side
-dotagents switch work # new sessions open in it, on both sides; --here for this side only
-dotagents usage --refresh # every account's usage, asked of Anthropic
-dotagents start # the local API the dotagents sidebar reads
-```
-
-For a second ChatGPT account, run `dotagents profile add work-gpt --provider chatgpt`, then `dotagents login work-gpt` on each side. The [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) shows ChatGPT accounts from its builds that speak API 3.
-
-More in [Getting started](docs/getting-started.md), including WSL and npm without `sudo`. What changed in each version is in the [CHANGELOG](CHANGELOG.md).
+More in [Getting started](docs/getting-started.md), including WSL and npm without `sudo`.
 
 ### Where the configuration lives
 
@@ -218,7 +157,7 @@ Every command that changes something takes `--dry-run`.
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md): requirements, installation, the first workspace, several accounts, VS Code.
+- [Getting started](docs/getting-started.md): requirements, installation, the first workspace, VS Code, several accounts.
 - [Commands](docs/commands.md): every command and option, output, exit codes; the local API.
 - [Workspaces](docs/workspaces.md): the layout, what `init` creates, what `check` verifies.
 - [Skills](docs/skills.md): own and third-party skills, writing one.
@@ -235,9 +174,9 @@ Issues and pull requests are welcome: a bug, an idea, a skill worth sharing, a b
 
 ## The family
 
-The diagram is in [How it works](#how-it-works).
+The diagram is in [Architecture](#architecture).
 
-- **dotagents-core**, this repository: the `dotagents` command, the workspace standards, and the local accounts API (`dotagents start`).
+- **dotagents-core**, this repository: the `dotagents` command, the workspace standards, the local API (`dotagents start`) and the agents' host (`dotagents host`).
 - **dotagents-config**: your configuration, a repository of your own next to dotagents-core; [`templates/config/`](templates/config/) is where it starts.
 - **[dotagents-sidebar](https://github.com/dotagents-org/dotagents-sidebar)**: Claude Code, Codex and your Claude and ChatGPT accounts in VS Code's secondary sidebar.
 

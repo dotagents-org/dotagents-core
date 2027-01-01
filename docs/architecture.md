@@ -142,8 +142,8 @@ Every action is idempotent: it looks at what is there, does nothing when it is a
 
 ```bash
 npm install
-npm test                 # type check (tsc, strict) + unit tests (node:test)
-node cli.ts --help      # run without npm link
+npm test # type check (tsc, strict) + unit tests (node:test)
+node cli.ts --help # run without npm link
 ```
 
 **Unit tests** (`test/`) go through the modules' interfaces on real temporary folders: applying and verifying a workspace, idempotency, dry run, links versus copies, wrapping a repository, third-party skills through a fake installer (no network), git exclusion inside a real repository, the global install with a temporary home folder, and the `move-sessions` and `archive` scripts against a temporary Claude Code data folder. They run in a couple of seconds.
@@ -161,7 +161,7 @@ node cli.ts --help      # run without npm link
 **The brand and the README's captures:**
 
 - `assets/dotagents.svg` is the symbol, the face `..` on a `#171717` square.
-- `assets/readme/` holds the README's diagrams, each light and dark, made by `node scripts/readme/generate.mjs`.
+- `assets/readme/` holds the README's diagrams, each one an Excalidraw scene (`<name>.excalidraw`, the source) exported as a light and a dark PNG. Edit the scene in Excalidraw, or through its MCP server, then export it again: `npx -y mcp-excalidraw-server@2.2.1 render assets/readme/<name>.excalidraw --no-background --scale 2 --out assets/readme/<name>-light.png`, and the same with `--dark` for `<name>-dark.png`.
 - `assets/dotagents-core-lockup-light.svg` and `-dark.svg` are the symbol with "dotagents-core" in Geist Mono 600 (the script also writes the dotagents-config lockup, which goes to that repository), the text as outlines, since GitHub shows SVGs through `<img>`, which loads no web fonts. To make them again, download the font and run `scripts/lockup.py` with fontTools:
 
   ```bash
