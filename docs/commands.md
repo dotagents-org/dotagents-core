@@ -287,6 +287,8 @@ dotagents host --dry-run # says where it would listen
 
 The process that owns the agents' terminals: it starts Claude Code, Codex or a shell in a terminal (a pty), keeps a copy of each screen, and lets the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) draw them. A window reload ends the extension but not this process, so the agents keep working and the view redraws their screens when it comes back.
 
+The host logs terminal errors in `host.log`. If it cannot send a screen snapshot, it disconnects that client so it can reconnect. Other windows keep their agents.
+
 One runs per side of the machine, for every window. The sidebar starts it, detached, when none answers; while it runs it leaves its socket in `<state>/host.json`, readable only by you, and takes it away when it stops. A second `host` while one answers says so and ends. The socket is a Unix socket in a folder only you can open (`$XDG_RUNTIME_DIR`, or the temporary folder, then `dotagents-<uid>/`), or a named pipe on Windows: whoever reaches it types into your agents.
 
 Each window greets the host with its own name and sees only its own sessions. With a window closed (not reloaded), an agent that is working or waiting for an answer goes on, an idle one stops after an hour and a plain shell after a minute; with no session and no window left for a minute, the host stops too.

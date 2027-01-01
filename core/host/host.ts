@@ -249,6 +249,15 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     for (const client of ownersClients(owner)) if (client !== except) deliver(client, msg);
   };
 
+  // Terminal callbacks also run outside the socket message handler, including during idle cleanup.
+  function attempt(source: string, action: () => void) {
+    try {
+      action();
+    } catch (err) {
+      log("error", source, err);
+    }
+  }
+
   function write(session: Session, data: string) {
     session.screen.write(data);
     broadcast(session.owner, { type: "output", id: session.id, data });
@@ -260,13 +269,13 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     sessions.delete(key(owner, id));
     const { proc, ended } = session;
     session.proc = undefined;
-    proc?.kill();
+    if (proc) attempt("kill", () => proc.kill());
     try {
       ended?.kill();
     } catch {
       // already gone
     }
-    session.screen.dispose();
+    attempt("dispose", () => session.screen.dispose());
   }
 
   // Ends a session for good. A child's end is told to the windows that show it and the turn that waits
@@ -289,7 +298,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     sessions.set(key(owner, msg.id), session);
     if (child) broadcast(owner, { type: "child", id: msg.id, child, opened: true }); // before its first output
     screen.parser.registerOscHandler(STATUS, (data) => {
-      if (data === "?") session.proc?.write(STATUS_ANSWER);
+      if (data === "?") attempt("status", () => session.proc?.write(STATUS_ANSWER));
       // With an id it is about one background task; the agent's own state, with none, counts them all
       const name = /(?:^|:)id=/.test(data) ? undefined : /(?:^|:)state=(\w+)/.exec(data)?.[1];
       if (name && name !== session.state?.name) session.state = { name, since: Date.now() };
@@ -308,7 +317,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     }
     session.proc = proc;
     proc.onData((data) => {
-      if (session.proc === proc) write(session, data);
+      if (session.proc === proc) attempt("output", () => write(session, data));
     });
     proc.onExit(({ exitCode }) => {
       if (session.proc !== proc) return;
@@ -316,7 +325,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
       // Windows only: elsewhere the pid may already belong to another process
       if (process.platform === "win32") session.ended = proc;
       session.exitCode = exitCode;
-      broadcast(owner, { type: "exit", id: msg.id, exitCode });
+      attempt("exit", () => broadcast(owner, { type: "exit", id: msg.id, exitCode }));
     });
   }
 
@@ -332,15 +341,23 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
       .filter((s) => s.owner === client.owner)
       .map(
         (s) =>
-          new Promise<[string, object]>((resolve) =>
-            s.screen.write("", () => resolve([s.id, { screen: s.serializer.serialize(limit), cols: s.screen.cols, rows: s.screen.rows, running: !!s.proc, exitCode: s.exitCode, ...(s.child ? { child: s.child } : {}) }])),
+          new Promise<[string, object]>((resolve, reject) =>
+            s.screen.write("", () => {
+              try {
+                resolve([s.id, { screen: s.serializer.serialize(limit), cols: s.screen.cols, rows: s.screen.rows, running: !!s.proc, exitCode: s.exitCode, ...(s.child ? { child: s.child } : {}) }]);
+              } catch (err) {
+                reject(err);
+              }
+            }),
           ),
       );
-    const all = Promise.all(taken);
-    client.sent = client.sent.then(() => all).then((list) => {
+    client.sent = Promise.all([client.sent, Promise.all(taken)]).then(([, list]) => {
       client.channel.send({ type: "snapshot", sessions: Object.fromEntries(list) });
       client.queues.shift();
       if (!client.queues.length) for (const msg of queue) client.channel.send(msg);
+    }).catch((err) => {
+      log("error", "snapshot", err);
+      client.channel.destroy();
     });
   }
 

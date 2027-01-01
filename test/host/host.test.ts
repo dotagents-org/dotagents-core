@@ -555,3 +555,28 @@ test("a connection that only watches doesn't keep its owner's sessions running",
   assert.equal(pty.spawned[0].killed, true);
   turn.channel.close();
 });
+
+test("a failed status reply and a failed cleanup leave the other owner's agent running", async () => {
+  const pty = fakePty();
+  const errors: string[] = [];
+  const h = await createHost({ pty, socketPath: testSocket(tmp()), grace: 30, log: (_, source) => errors.push(source) });
+  const a = await client(h.socketPath);
+  const b = await client(h.socketPath, "w2");
+  a.send(create);
+  a.send({ type: "snapshot" });
+  await a.next("snapshot");
+  b.send(create);
+  b.send({ type: "snapshot" });
+  await b.next("snapshot");
+  const broken = pty.spawned[0];
+  broken.onWrite = broken.kill = () => { throw new Error("pty gone"); };
+  broken.emit("\x1b]7501;?\x1b\\");
+  a.send({ type: "snapshot" });
+  await a.next("snapshot");
+  a.channel.close();
+  for (let i = 0; i < 100 && errors.length < 2; i++) await wait(10);
+  assert.deepEqual(errors, ["status", "kill"]);
+  pty.spawned[1].emit("still working");
+  assert.equal((await b.next("output")).data, "still working");
+  b.channel.close();
+});

@@ -101,6 +101,8 @@ What changed for someone who updates a clone. The format follows [Keep a Changel
 
 ### Fixed
 
+- A failed terminal status reply, screen snapshot or cleanup no longer takes down the other agents on the host.
+
 - **The lock around logins has one holder at a time.** Two commands that found a lock left by a dead process could both go in, and one that took longer than a minute could lose its lock and then remove the other's.
 - **`install` keeps the permissions of `.claude.json`.** Writing the global options left it readable by the machine's other users.
 - **`sessions rm` ends only the session's own process.** A process that took the id of one that had ended could be closed in its place: before ending it, its start is now checked against the session's record, on every system. When that can't be told, nothing is ended or deleted.
