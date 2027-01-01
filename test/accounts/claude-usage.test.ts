@@ -3,6 +3,7 @@
 // is a fake here, and the credentials too.
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -207,6 +208,29 @@ test("the login lock waits for the run that holds it, and takes over one left by
   fs.utimesSync(lock, old, old);
   assert.equal(await withLoginLock(() => "taken"), "taken");
   assert.ok(!fs.existsSync(lock));
+});
+
+test("one holder at a time even when several find a dead process's lock, and each takes away only its own", async (t) => {
+  const home = machine(t);
+  const lock = path.join(home, "state", "logins.lock");
+  fs.writeFileSync(lock, "999999\n");
+  const old = new Date(Date.now() - 5 * 60_000);
+  fs.utimesSync(lock, old, old);
+  const code = `import { withLoginLock } from ${JSON.stringify(new URL("../../core/accounts/vault.ts", import.meta.url).href)};
+    import fs from "node:fs";
+    await withLoginLock(async () => {
+      fs.writeFileSync(process.argv[1], "", { flag: "wx" });
+      await new Promise((r) => setTimeout(r, 30));
+      fs.rmSync(process.argv[1]);
+    });`;
+  const inside = path.join(home, "inside");
+  const codes = await Promise.all(Array.from({ length: 6 }, () => new Promise((resolve) => spawn(process.execPath, ["--input-type=module", "-e", code, inside], { stdio: "inherit" }).once("exit", resolve))));
+  assert.deepEqual(codes, [0, 0, 0, 0, 0, 0], "no two were inside at once");
+  assert.ok(!fs.existsSync(lock));
+  assert.ok(!fs.existsSync(`${lock}.takeover`));
+
+  await withLoginLock(() => fs.writeFileSync(lock, "another's\n"));
+  assert.equal(fs.readFileSync(lock, "utf8"), "another's\n");
 });
 
 test("a login Anthropic refuses is marked refused, and a good answer clears the mark; a network error doesn't mark it", async (t) => {

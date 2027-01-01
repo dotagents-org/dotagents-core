@@ -99,6 +99,7 @@ What changed for someone who updates a clone. The format follows [Keep a Changel
 
 ### Fixed
 
+- **The lock around logins has one holder at a time.** Two commands that found a lock left by a dead process could both go in, and one that took longer than a minute could lose its lock and then remove the other's.
 - **`install` keeps the permissions of `.claude.json`.** Writing the global options left it readable by the machine's other users.
 - **`sessions rm` ends only the session's own process.** A process that took the id of one that had ended could be closed in its place: before ending it, its start is now checked against the session's record, on every system. When that can't be told, nothing is ended or deleted.
 - **A session just closed no longer counts as running.** Where the processes can be seen, only a live one (or a Codex rollout held open) makes a session `running`; before, any session written in the last 10 minutes did, so one just closed couldn't be resumed from the sidebar. `sessions rm` still protects those 10 minutes, and now says it *may still be open*.
