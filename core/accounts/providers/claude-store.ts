@@ -33,7 +33,7 @@ export const loginOf = (credentialsFile: string, account: unknown): StoredLogin 
   } catch {
     return null;
   }
-  return { text, file: credentialsFile, account: a, id: a.accountUuid, email: typeof a.emailAddress === "string" ? a.emailAddress : "", plan: null };
+  return { text, file: credentialsFile, account: a, id: a.accountUuid, email: typeof a.emailAddress === "string" ? a.emailAddress : "", name: typeof a.displayName === "string" ? a.displayName : "", plan: null };
 };
 
 // The login in a config folder, or null. home: whose home it is in, for the other side's folders.

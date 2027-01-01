@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { saveCurrent, saveMachine, saveProfile, sideName } from "../../core/machine/machine-state.ts";
-import { readAll, startAnswer } from "../../core/accounts/snapshot.ts";
+import { readAll, startAnswer, usageJson } from "../../core/accounts/snapshot.ts";
 import { listedProfiles } from "../../core/accounts/providers.ts";
 import { quiet } from "../helpers.ts";
 
@@ -18,7 +18,7 @@ const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 // Long tokens, so a leak is told from the text around it.
 const secret = (name: string) => `${name}-${"a1b2c3d4".repeat(6)}`;
 function codexAuth(user: string, plan?: string) {
-  const claims = { email: `${user}@example.com`, "https://api.openai.com/auth": { chatgpt_user_id: user, ...(plan ? { chatgpt_plan_type: plan } : {}) } };
+  const claims = { email: `${user.slice(5)}@example.com`, name: `${user.slice(5)} Example`, "https://api.openai.com/auth": { chatgpt_user_id: user, ...(plan ? { chatgpt_plan_type: plan } : {}) } };
   const tokens = { id_token: `${b64({ alg: "none" })}.${b64(claims)}.sig`, access_token: `at-${secret(user)}`, refresh_token: `rt-${secret(user)}`, login_owner_id: `grant-${user}` };
   return JSON.stringify({ auth_mode: "chatgpt", last_refresh: "2026-11-15T10:00:00Z", tokens });
 }
@@ -46,7 +46,7 @@ function machine(t: TestContext) {
     const dir = path.join(home, `.claude-${name}`);
     saveProfile({ name, configDir: dir, color, ...(name === "turing" ? { default: true } : {}) });
     put(path.join(dir, ".credentials.json"), claudeCredentials(name, plan));
-    put(path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: uuid, emailAddress: `${name}@example.com` } }));
+    put(path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: uuid, emailAddress: `${name}@example.com`, ...(plan ? { displayName: `${name} Example` } : {}) } }));
     if (chosen) current("claude", name);
   };
   const codex = (name: string, color: string, user: string, plan?: string, isDefault = false) => {
@@ -90,8 +90,26 @@ test("Claude and Codex: Claude first, Codex plan from the login, a current per p
   assert.deepEqual(a.current.chatgpt, { profile: "hopper", state: "asleep" });
   assert.equal(a.current.claude.profile, "turing");
   const hopper = a.profiles.find((p) => p.name === "hopper")!;
-  assert.deepEqual(Object.keys(hopper).sort(), ["avatar", "color", "default", "fetchedAt", "name", "plan", "provider", "state", "windows", "working"]);
+  assert.deepEqual(Object.keys(hopper).sort(), ["account", "avatar", "color", "default", "fetchedAt", "name", "plan", "provider", "state", "windows", "working"]);
   assert.deepEqual(a.profiles.filter((p) => p.default).map((p) => p.name), ["turing", "hopper"]);
+});
+
+test("each profile says whose account it is, in the API and not in usage --json, and nothing else of the login", (t) => {
+  const m = machine(t);
+  m.claude("turing", "#D77655", "uuid-t", "max", true);
+  m.claude("lovelace", "#376B80", "uuid-l");
+  m.codex("turing", "#7B61A8", "user-hopper", "plus");
+  saveProfile({ name: "out", configDir: path.join(m.home, ".codex-out"), color: "#B8862B", provider: "chatgpt" });
+  const a = startAnswer(NOW);
+  assert.deepEqual(a.profiles.map((p) => [p.provider, p.name, p.account]), [
+    ["claude", "turing", { name: "turing Example", email: "turing@example.com" }],
+    ["claude", "lovelace", { name: "", email: "lovelace@example.com" }],
+    ["chatgpt", "turing", { name: "hopper Example", email: "hopper@example.com" }],
+    ["chatgpt", "out", null],
+  ]);
+  const text = JSON.stringify(a);
+  for (const hidden of ["a1b2c3d4", "uuid-t", '"user-hopper"']) assert.equal(text.includes(hidden), false, hidden);
+  assert.equal(JSON.stringify(usageJson(readAll(NOW), NOW)).includes("@example.com"), false);
 });
 
 test("the current profile comes first for each provider, in the API and in usage", (t) => {
@@ -158,12 +176,14 @@ test("a Codex profile current on each side, and the peer's state", (t) => {
   assert.deepEqual(down.peer, { name: peerName, up: false });
 });
 
-test("nothing in the answer carries a token or the ChatGPT user id", (t) => {
+test("nothing in the answer carries a token or the ChatGPT user id, and an email only in account", (t) => {
   const m = machine(t);
   m.claude("turing", "#D77655", "uuid-t", "team", true);
   m.codex("hopper", "#7B61A8", "user-hopper", "team");
   m.current("chatgpt", "hopper");
   put(path.join(m.home, "state", "usage", "hopper.chatgpt.json"), JSON.stringify({ version: 1, provider: "chatgpt", fetchedAtMs: NOW.getTime() - 60_000, user: "user-hopper", plan: "team", windows: [{ kind: "session", pct: 30, resetsAt: "2026-11-16T14:00:00Z" }], askedAtMs: NOW.getTime() - 60_000 }));
-  const text = JSON.stringify(startAnswer(NOW));
+  const a = startAnswer(NOW);
+  const text = JSON.stringify({ ...a, profiles: a.profiles.map(({ account, ...p }) => p) });
+  for (const leak of [secret("turing"), secret("user-hopper"), "user-hopper", "uuid-t", "grant-"]) assert.equal(JSON.stringify(a).includes(leak), false, leak);
   for (const leak of [secret("turing"), secret("user-hopper"), "user-hopper", "uuid-t", "@example.com", "grant-"]) assert.equal(text.includes(leak), false, leak);
 });

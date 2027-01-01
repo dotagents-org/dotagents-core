@@ -25,12 +25,13 @@ import type { ProfileUsage } from "./usage.ts";
 export { ASK_EVERY_MS } from "./usage-record.ts";
 
 // A login as a provider keeps it: text is the file as the agent wrote it, never printed. id is the
-// account's own (Claude's accountUuid, the ChatGPT user); the other fields are what only one
+// account's own (Claude's accountUuid, the ChatGPT user), name the person's, "" when it isn't told; the other fields are what only one
 // provider reads: account is Claude's oauthAccount block (its second file), grant and refreshed
 // are Codex's sign-in and its last renewal.
 export type Login = {
   id: string;
   email: string;
+  name: string;
   plan: string | null;
   text: string;
   file: string;
@@ -42,7 +43,7 @@ export type Login = {
 // Who a saved login is, for lists and for telling two profiles' accounts apart. shown: the email,
 // or what stands in for it. plan and seat: the ids the provider gives ("team", "team_standard"),
 // named for people by the labels' plan.
-export type Account = { id: string; email: string; plan: string | null; seat?: string | null; shown: string };
+export type Account = { id: string; email: string; name: string; plan: string | null; seat?: string | null; shown: string };
 
 // What the tests put in the place of the real agents: the sign-in command (run in the folder it is
 // given), Codex's commit lock and its daemon.

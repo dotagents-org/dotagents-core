@@ -24,6 +24,7 @@ What changed for someone who updates a clone. The format follows [Keep a Changel
 
 ### Added
 
+- **The start API says whose account each profile is:** `account`, with its name and email, for the accounts panel of the sidebar. `usage --json` doesn't carry it.
 - **Everything of dotagents in `~/.dotagents`.** The state that was in `~/.config/dotagents` and the accounts' folders that were `~/.claude-<name>` and `~/.codex-<name>` are now together there. `dotagents install` moves them, logins included, with those accounts' sessions closed; until then they are read where they are.
 - **`dotagents agent` in the sidebar.** Run in a session of the sidebar, the agent opens beside it as a session of its own, live, where you can type and answer its permissions; elsewhere it stays in the background. It opens in the current account. `agent stop` also closes that session. The host's protocol gains the capability `children`. Needs a sidebar that knows it, and the host restarted.
 - **`dotagents agent`.** One agent hands a task to another, Claude Code or Codex: `agent start` runs it in the background, `agent wait` prints its answer, `agent send` goes on with the same conversation, `agent stop` ends it and `agent list` shows them. The new `orchestrate` skill teaches when and how to use it.

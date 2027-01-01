@@ -135,7 +135,7 @@ const claude: Provider = {
   signIn: { command: "claude auth login", run: claudeSignIn, none: "claude auth login left no login to keep" },
   account(p) {
     const login = loginIn(p.configDir);
-    return login && { id: login.id, email: login.email, ...profilePlan(p), shown: login.email || login.id };
+    return login && { id: login.id, email: login.email, name: login.name, ...profilePlan(p), shown: login.email || login.id };
   },
   refused: (p) => refusedLogin(p.name, loginIn(p.configDir)),
   dueLogins,

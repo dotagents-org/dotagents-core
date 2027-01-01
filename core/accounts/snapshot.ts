@@ -142,6 +142,14 @@ export function readAll(now: Date, view?: PeerView): ProfileUsage[] {
   return each.slice(1).some((e) => e.list.length) ? list : list.map(({ provider, ...u }) => u);
 }
 
+// The name and the email of a profile's account, or null when it isn't signed in here.
+function accountOf({ name, provider }: { name: string; provider?: string }) {
+  const from = providers().find((p) => p.id === provider);
+  const profile = from?.profiles().find((p) => p.name === name);
+  const account = profile && from!.account(profile);
+  return account ? { name: account.name, email: account.email } : null;
+}
+
 // What the start API answers (docs/start-api.md, apiVersion 3), all in one place so a test reads it
 // whole: the usage JSON of every profile, in the providers' order, the current profile on each
 // side per provider (slots), and the one to show of each provider that has profiles.
@@ -149,7 +157,10 @@ export function startAnswer(now: Date, view?: PeerView) {
   const each = readEach(now, view);
   const slots = Object.fromEntries(each.map((e) => [e.provider.id, e.slots]));
   const current = Object.fromEntries(each.flatMap((e) => (e.current ? [[e.provider.id, e.current]] : [])));
-  const json = { ...usageJson(each.flatMap((e) => e.list), now), slots, current };
+  const usage = usageJson(each.flatMap((e) => e.list), now);
+  // Whose account each profile is, in this API only: `usage --json` stays without it
+  const profiles = usage.profiles.map((p) => ({ ...p, account: accountOf(p) }));
+  const json = { ...usage, profiles, slots, current };
   const peer = sidePeer();
   // The sides, in the accounts tab's order: this one, then the other.
   return { ...json, sides: peer ? [sideName(), peer.name] : [sideName()], ...(peer ? { peer: { name: peer.name, up: view ? view.up(peer) : true } } : {}) } as typeof json & { sides: string[]; peer?: { name: string; up: boolean } };

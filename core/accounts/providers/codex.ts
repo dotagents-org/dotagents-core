@@ -161,7 +161,7 @@ const codex: Provider = {
   },
   account(p) {
     const login = loginIn(p.configDir);
-    return login && { id: login.id, email: login.email, plan: login.plan, shown: login.email || "signed in" };
+    return login && { id: login.id, email: login.email, name: login.name, plan: login.plan, shown: login.email || "signed in" };
   },
   refused: refusedCodex,
   // OpenAI tells no end date for a login: --all takes the ones not signed in, or refused

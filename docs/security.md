@@ -34,7 +34,7 @@ Nothing else: no analytics, no crash reports, no update check of the tool itself
 
 `dotagents host` runs the agents' terminals. It listens only on a Unix socket in a folder only you can open (mode `700`), or a named pipe on Windows, never on a network port: whoever reaches it types into your agents. See [the host protocol](host-protocol.md).
 
-`dotagents start` serves the accounts to the dotagents sidebar. It listens only on `127.0.0.1`, answers only requests addressed to itself (so a web page can't reach it by DNS rebinding), and nothing without the random token in `start.json`, which a request carries in a header, never in the address. Three actions write (switch, open the Desktop, refresh); the rest only reads. See [`dotagents start`](commands.md#dotagents-start).
+`dotagents start` serves the accounts, with the name and email of each, to the dotagents sidebar. It listens only on `127.0.0.1`, answers only requests addressed to itself (so a web page can't reach it by DNS rebinding), and nothing without the random token in `start.json`, which a request carries in a header, never in the address. Three actions write (switch, open the Desktop, refresh); the rest only reads. See [`dotagents start`](commands.md#dotagents-start).
 
 ## Logs
 

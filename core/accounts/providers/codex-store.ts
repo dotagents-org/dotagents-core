@@ -40,6 +40,7 @@ export function readLogin(file: string): Login | null {
       grant: typeof tokens.login_owner_id === "string" ? tokens.login_owner_id : null,
       refreshed: Number.isNaN(refreshed) ? null : refreshed,
       email: typeof payload.email === "string" ? payload.email : "",
+      name: typeof payload.name === "string" ? payload.name : "",
       plan: typeof auth.chatgpt_plan_type === "string" && auth.chatgpt_plan_type ? auth.chatgpt_plan_type : null,
     };
   } catch {
