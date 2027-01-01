@@ -164,7 +164,8 @@ const differing = (data: Record<string, unknown>, keys: Record<string, unknown>)
 
 function writeJsonAtomic(file: string, data: Record<string, unknown>) {
   const tmp = `${file}.dotagents-${process.pid}`;
-  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
+  // With the file's own permissions: .claude.json is readable only by the user
+  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: fs.statSync(file).mode });
   fs.renameSync(tmp, file);
 }
 

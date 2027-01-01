@@ -218,6 +218,18 @@ test("the global config keys go into each profile's .claude.json, leaving the re
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, ".claude.json"), "utf8")).copyOnSelect, false);
 });
 
+test("writing .claude.json keeps it readable only by the user", { skip: process.platform === "win32" }, (t) => {
+  const home = tempHome(t);
+  const repo = tempRepo(t);
+  fs.writeFileSync(path.join(repo, "config", "claude", "global-config.json"), JSON.stringify({ copyOnSelect: false }));
+  const file = path.join(home, ".claude.json");
+  fs.writeFileSync(file, JSON.stringify({ numStartups: 3 }), { mode: 0o600 });
+  quiet();
+  installGlobal(repo, undefined, { copy: true });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { numStartups: 3, copyOnSelect: false });
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+});
+
 test("global config leaves a non-object .claude.json untouched", (t) => {
   const home = tempHome(t);
   const repo = tempRepo(t);
