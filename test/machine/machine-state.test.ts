@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { claudeProfiles, forgetServer, peerPath, liveServer, loadProfiles, providerOf, loadWorkspaces, profilesFile, readServer, recordServer, registerWorkspace, removeProfile, saveProfile, serverFile, untrackWorkspace, workspacesFile } from "../../core/machine/machine-state.ts";
+import { claudeProfiles, forgetServer, peerPath, liveServer, recordedProfiles, providerOf, loadWorkspaces, profilesFile, readServer, recordServer, registerWorkspace, removeProfile, saveProfile, serverFile, untrackWorkspace, workspacesFile } from "../../core/machine/machine-state.ts";
 import { state } from "../../core/state.ts";
 import { startServer } from "../../surfaces/web/server.ts";
 import { quiet } from "../helpers.ts";
@@ -68,12 +68,12 @@ test("a state file from a newer dotagents is not read", (t) => {
 test("profiles are added once, one of them the default, and removed", (t) => {
   tempStateDir(t);
   quiet();
-  assert.deepEqual(loadProfiles(), []);
+  assert.deepEqual(recordedProfiles(), []);
   saveProfile({ name: "work", configDir: "/home/me/.claude", color: "#D77655", default: true });
   saveProfile({ name: "personal", configDir: "/home/me/.claude-personal", color: "#376B80" });
   saveProfile({ name: "personal", configDir: "/home/me/.claude-personal", color: "#000000" });
   assert.deepEqual(
-    loadProfiles().map((a) => [a.name, a.color, Boolean(a.default)]),
+    recordedProfiles().map((a) => [a.name, a.color, Boolean(a.default)]),
     [
       ["work", "#D77655", true],
       ["personal", "#000000", false],
@@ -81,10 +81,10 @@ test("profiles are added once, one of them the default, and removed", (t) => {
   );
   // A new default takes the mark from the old one.
   saveProfile({ name: "personal", configDir: "/home/me/.claude-personal", color: "#000000", default: true });
-  assert.deepEqual(loadProfiles().filter((a) => a.default).map((a) => a.name), ["personal"]);
+  assert.deepEqual(recordedProfiles().filter((a) => a.default).map((a) => a.name), ["personal"]);
   assert.equal(removeProfile("work", "claude"), true);
   assert.equal(removeProfile("work", "claude"), false);
-  assert.deepEqual(loadProfiles().map((a) => a.name), ["personal"]);
+  assert.deepEqual(recordedProfiles().map((a) => a.name), ["personal"]);
 });
 
 test("the profiles file is written and read in the documented format", (t) => {
@@ -102,22 +102,22 @@ test("the profiles file is written and read in the documented format", (t) => {
   assert.equal(fs.readFileSync(profilesFile(), "utf8"), `${JSON.stringify(written, null, 2)}\n`);
   // Another tool's file: fields it adds are ignored, and a newer format is refused.
   fs.writeFileSync(path.join(dir, "profiles.json"), JSON.stringify({ version: 1, profiles: [{ name: "work", configDir: "/home/me/.claude", color: "#D77655", avatar: "hexagon" }] }));
-  assert.deepEqual(loadProfiles().map((p) => [p.name, p.configDir, p.color, Boolean(p.default)]), [["work", "/home/me/.claude", "#D77655", false]]);
+  assert.deepEqual(recordedProfiles().map((p) => [p.name, p.configDir, p.color, Boolean(p.default)]), [["work", "/home/me/.claude", "#D77655", false]]);
   fs.writeFileSync(path.join(dir, "profiles.json"), JSON.stringify({ version: 5, profiles: [] }));
-  assert.throws(() => loadProfiles(), /newer dotagents/);
+  assert.throws(() => recordedProfiles(), /newer dotagents/);
 });
 
 test("the profiles file is at version 4 whatever it holds, and the Claude parts don't see a ChatGPT profile", (t) => {
   tempStateDir(t);
   quiet();
   saveProfile({ name: "work", configDir: "/home/me/.claude", color: "#D77655", provider: "claude" });
-  assert.equal("provider" in loadProfiles()[0], false);
+  assert.equal("provider" in recordedProfiles()[0], false);
   saveProfile({ name: "codex-work", configDir: "/home/me/.codex", color: "#7B61A8", provider: "chatgpt" });
   const file = JSON.parse(fs.readFileSync(profilesFile(), "utf8"));
   assert.equal(file.version, 4);
   assert.deepEqual(file.profiles[1], { name: "codex-work", configDir: "/home/me/.codex", color: "#7B61A8", provider: "chatgpt" });
-  assert.deepEqual(claudeProfiles().map((p) => p.name), ["work"]);
-  assert.deepEqual(loadProfiles().map(providerOf), ["claude", "chatgpt"]);
+  assert.ok(claudeProfiles().every((p) => p.name !== "codex-work"));
+  assert.deepEqual(recordedProfiles().map(providerOf), ["claude", "chatgpt"]);
   removeProfile("codex-work", "chatgpt");
 });
 
@@ -125,9 +125,9 @@ test("a profiles file with a bad entry stops the command", (t) => {
   const dir = tempStateDir(t);
   quiet();
   fs.writeFileSync(path.join(dir, "profiles.json"), JSON.stringify({ version: 1, profiles: [{ name: "x" }] }));
-  assert.throws(() => loadProfiles(), /fix it or delete it/);
+  assert.throws(() => recordedProfiles(), /fix it or delete it/);
   fs.writeFileSync(path.join(dir, "profiles.json"), JSON.stringify({ version: 2, profiles: [{ name: "x", configDir: "/x", color: "#000000", provider: "gemini" }] }));
-  assert.throws(() => loadProfiles(), /fix it or delete it/);
+  assert.throws(() => recordedProfiles(), /fix it or delete it/);
 });
 
 test("the running server leaves its address for the sidebar, only for the user, and takes it away, only its own", (t) => {

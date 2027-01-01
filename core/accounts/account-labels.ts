@@ -2,14 +2,15 @@
 // Only ids, emails and colors are read, never a credential.
 
 import { type AccountLabels } from "../../skills/archive/scripts/archive-session.ts";
+import { isRecorded } from "../machine/machine-state.ts";
 import { activeProfiles, providerFor } from "./providers.ts";
 
-// How each account is named: its profile and email. Only ids and emails, never a credential.
+// How each account is named: its email, after its profile when it was added as one. Only ids and emails, never a credential.
 export function accountLabels(): AccountLabels {
   const labels: AccountLabels = new Map();
   for (const profile of activeProfiles()) {
     const account = providerFor(profile).account(profile);
-    if (account && !labels.has(account.id)) labels.set(account.id, account.email ? `${profile.name} (${account.email})` : profile.name);
+    if (account && !labels.has(account.id)) labels.set(account.id, !account.email ? profile.name : isRecorded(profile) ? `${profile.name} (${account.email})` : account.email);
   }
   return labels;
 }

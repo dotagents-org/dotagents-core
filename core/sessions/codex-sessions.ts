@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { CODEX_INJECTED, firstRolloutLine } from "../../skills/archive/scripts/archive-session.ts";
-import { codexHome } from "../accounts/providers/codex-config.ts";
+import { codexHome } from "../machine/machine-state.ts";
 import { peerCodexFolders } from "../accounts/providers/codex-usage.ts";
 import { isWindows } from "../common.ts";
 import { type Peer, loadMachine, sidePeer } from "../machine/machine-state.ts";

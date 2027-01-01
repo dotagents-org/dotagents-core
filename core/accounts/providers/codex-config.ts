@@ -9,18 +9,9 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { configRoot, samePath, writeGenerated } from "../../common.ts";
-import { hasOwnFolder, loadProfiles, providerOf } from "../../machine/machine-state.ts";
+import { codexHome, loadProfiles, providerOf } from "../../machine/machine-state.ts";
 import { renderInstructions } from "../../machine/global.ts";
 import { checkItem, checkWarn, displayPath, section } from "../../output/output.ts";
-
-// Codex's own folder: CODEX_HOME, or ~/.codex. In a session of another account CODEX_HOME is that
-// account's folder, so it is the one the account without its own uses.
-export function codexHome() {
-  const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
-  const profiles = loadProfiles().filter((p) => providerOf(p) === "chatgpt");
-  if (!profiles.some((p) => hasOwnFolder(p) && samePath(p.configDir, home))) return home;
-  return profiles.find((p) => !hasOwnFolder(p))?.configDir ?? path.join(os.homedir(), ".codex");
-}
 
 // The files dotagents writes in a Codex home folder. Codex reads AGENTS.override.md instead of
 // AGENTS.md when the first has text, so dotagents never writes it, only warns about it.

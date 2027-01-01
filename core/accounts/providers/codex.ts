@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { type Profile, claudeProfiles, loadMachine, peerPath, peerProfiles, peerStateDir, profileArg, sideName, stateDir } from "../../machine/machine-state.ts";
+import { codexHome, type Profile, claudeProfiles, loadMachine, peerPath, peerProfiles, peerStateDir, profileArg, sideName, stateDir } from "../../machine/machine-state.ts";
 import { checkItem, checkWarn, displayPath, report, section } from "../../output/output.ts";
 import { LABELS } from "../provider-labels.ts";
 import type { Login, PlaceOptions, Provider, SignIn } from "../providers.ts";
@@ -18,7 +18,7 @@ import { vaultDir } from "../vault.ts";
 import { readRecord } from "../usage-record.ts";
 import { askCodex, readCodexUsage } from "./codex-usage.ts";
 import { ASK_EVERY_MS } from "../usage-record.ts";
-import { codexHome, installCodex, verifyCodexConfig } from "./codex-config.ts";
+import { installCodex, verifyCodexConfig } from "./codex-config.ts";
 import { codexKey, codexLoginMark, codexProfiles, loginFile, loginIn, vaultFile, vaultLogin } from "./codex-store.ts";
 
 // The digest identifies the exact login about to be replaced. Only the fingerprint, never any

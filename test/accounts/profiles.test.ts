@@ -7,8 +7,9 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { writeGenerated } from "../../core/common.ts";
 import { dropProfile, installProfiles, launcherFile, setUpProfile, verifyProfiles } from "../../core/accounts/profiles.ts";
-import { loadProfiles, saveProfile } from "../../core/machine/machine-state.ts";
+import { loadCurrent, loadProfiles, profilesFile, saveProfile } from "../../core/machine/machine-state.ts";
 import { state } from "../../core/state.ts";
+import { loginProfile } from "../../core/accounts/login.ts";
 import { REPO, quiet } from "../helpers.ts";
 
 function tempHome(t: TestContext) {
@@ -113,7 +114,7 @@ test("removing a profile drops its record, never its folder nor its login", (t) 
   setUpProfile(REPO, { name: "personal" });
   signIn(path.join(home, ".claude"), "uuid-b");
   dropProfile("personal");
-  assert.deepEqual(loadProfiles(), []);
+  assert.deepEqual(loadProfiles().map((p) => p.name), ["claude"], "the account there goes on, under no name of its own");
   assert.ok(fs.existsSync(path.join(home, ".claude", ".credentials.json")));
   assert.throws(() => dropProfile("personal"), /no profile named/);
 });
@@ -141,4 +142,74 @@ test("the checklist fails when two profiles hold the same account, warns about a
   quiet();
   verifyProfiles();
   assert.equal(state.counts.warnings, 1, "personal isn't signed in");
+});
+
+// A ChatGPT login in a Codex folder. Fake tokens.
+function signInToCodex(home: string, user: string) {
+  const claims = Buffer.from(JSON.stringify({ email: `${user}@example.com`, "https://api.openai.com/auth": { chatgpt_user_id: user } })).toString("base64url");
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, "auth.json"), JSON.stringify({ tokens: { id_token: `e30.${claims}.sig`, refresh_token: "rt" } }));
+}
+
+test("the accounts signed in in the agents' own folders need no profile: listed, configured and current, with nothing recorded", async (t) => {
+  const home = tempHome(t);
+  quiet();
+  assert.deepEqual(loadProfiles(), [], "nobody signed in");
+  signIn(path.join(home, ".claude"), "uuid-a");
+  signInToCodex(path.join(home, ".codex"), "user-a");
+  assert.deepEqual(loadProfiles().map((p) => [p.name, p.configDir, p.provider]), [["claude", path.join(home, ".claude"), undefined], ["chatgpt", path.join(home, ".codex"), "chatgpt"]]);
+  await installProfiles(REPO);
+  assert.ok(!fs.existsSync(profilesFile()), "no profiles file");
+  assert.ok(!fs.existsSync(path.join(home, "state", "accounts")), "no folder apart");
+  assert.deepEqual(loadCurrent(), { claude: { profile: "claude", env: { CLAUDE_CONFIG_DIR: null } }, chatgpt: { profile: "chatgpt", env: { CODEX_HOME: null } } });
+  quiet();
+  await installProfiles(REPO);
+  assert.equal(state.counts.updated, undefined, "a second run changes nothing");
+  quiet();
+  verifyProfiles();
+  assert.equal(state.problems, 0);
+  assert.throws(() => dropProfile("claude"), /nothing to remove/);
+  // An API key is no account
+  fs.writeFileSync(path.join(home, ".codex", "auth.json"), JSON.stringify({ OPENAI_API_KEY: "sk" }));
+  assert.deepEqual(loadProfiles().map((p) => p.name), ["claude"]);
+});
+
+test("a profile added beside the agent's own account gets a folder of its own; the default names the one there", (t) => {
+  const home = tempHome(t);
+  quiet();
+  signIn(path.join(home, ".claude"), "uuid-a");
+  assert.throws(() => setUpProfile(REPO, { name: "claude" }), /choose another/);
+  setUpProfile(REPO, { name: "work" });
+  const own = path.join(home, "state", "accounts", "work", "claude");
+  assert.deepEqual(loadProfiles().map((p) => [p.name, p.configDir, p.color]), [["claude", path.join(home, ".claude"), "#D77655"], ["work", own, "#376B80"]]);
+  assert.equal(loadCurrent().claude?.profile, "claude", "new sessions stay in it");
+  setUpProfile(REPO, { name: "home", isDefault: true });
+  assert.deepEqual(loadProfiles().map((p) => [p.name, p.configDir]), [["work", own], ["home", path.join(home, ".claude")]]);
+});
+
+test("the agent's own account is signed in by its provider's name, before any login", async (t) => {
+  const home = tempHome(t);
+  quiet();
+  const claude = (dir: string) => (signIn(dir, "uuid-a"), fs.writeFileSync(path.join(dir, ".claude.json"), fs.readFileSync(path.basename(dir) === ".claude" ? `${dir}.json` : path.join(dir, ".claude.json"))), fs.writeFileSync(path.join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "at", refreshToken: "rt", expiresAt: 1 } })), { ok: true, detail: "" });
+  await loginProfile({ name: "claude", run: { claude } });
+  assert.deepEqual(loadProfiles().map((p) => p.name), ["claude"]);
+  assert.ok(fs.existsSync(path.join(home, ".claude", ".credentials.json")));
+});
+
+test("the agents' own accounts open in the normal apps: no Desktop shortcut is made or asked for", async (t) => {
+  const home = tempHome(t);
+  quiet();
+  signIn(path.join(home, ".claude"), "uuid-a");
+  const exe = path.join(home, "AppData", "Local", "Microsoft", "WindowsApps", "claude-desktop.exe");
+  fs.mkdirSync(path.dirname(exe), { recursive: true });
+  fs.writeFileSync(exe, "");
+  const written: string[] = [];
+  const desktop = { shortcuts: { read: () => null, write: (lnk: string) => void written.push(path.basename(lnk)) } };
+  await installProfiles(REPO, { desktop });
+  assert.deepEqual(written, []);
+  const events = quiet();
+  verifyProfiles({ desktop });
+  assert.doesNotMatch(JSON.stringify(events), /Desktop|shortcut|lnk/i);
+  setUpProfile(REPO, { name: "work", desktop });
+  assert.deepEqual(written, ["Claude Work.lnk"], "an added account has one");
 });

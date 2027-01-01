@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ensureDirLink, ensureFile, isWindows, lstat, realpath, samePath } from "../common.ts";
-import { type Profile, accountFolder, keyOf, loadCurrent, moveCopies, profileKey, saveCurrent } from "../machine/machine-state.ts";
+import { type Profile, accountFolder, isRecorded, keyOf, loadCurrent, moveCopies, profileKey, saveCurrent } from "../machine/machine-state.ts";
 import { checkItem, displayPath, report, section } from "../output/output.ts";
 import { runningPids } from "../sessions/claude-sessions.ts";
 import { state } from "../state.ts";
@@ -17,11 +17,12 @@ import { vaultDir, withLoginLock, writePrivate } from "./vault.ts";
 const ownFolder = (provider: Provider, name: string) => accountFolder(name, provider.cli.command);
 const isBase = (provider: Provider, dir: string) => samePath(dir, provider.baseDir());
 
-// The folder of a profile about to be recorded: the one it has, else the agent's own when no other
-// profile keeps it, else a new one.
-export function folderFor(provider: Provider, name: string, prior?: Profile) {
+// The folder of a profile about to be recorded: the one it has, else the agent's own when nobody is
+// signed in there (or the profile is to be the default, the name of the account there), else a new one.
+export function folderFor(provider: Provider, name: string, { prior, isDefault }: { prior?: Profile; isDefault: boolean }) {
   if (prior) return prior.configDir;
-  return provider.profiles().some((p) => isBase(provider, p.configDir)) ? ownFolder(provider, name) : provider.baseDir();
+  const there = provider.profiles().find((p) => isBase(provider, p.configDir));
+  return !there || (isDefault && !isRecorded(there)) ? provider.baseDir() : ownFolder(provider, name);
 }
 
 const sharing = (provider: Provider, all = provider.profiles()) => all.filter((p) => all.some((q) => q !== p && samePath(q.configDir, p.configDir)));

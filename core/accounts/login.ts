@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { type Profile, type ProviderId, findProfile, sideName } from "../machine/machine-state.ts";
+import { PALETTE, type Profile, type ProviderId, findProfile, sideName } from "../machine/machine-state.ts";
 import { report, section } from "../output/output.ts";
 import { state } from "../state.ts";
 import { requireFolders } from "./folders.ts";
@@ -51,10 +51,16 @@ async function signIn(provider: Provider, p: Profile, { run, place = {} }: Login
   }
 }
 
+// An agent's own account before it is signed in, when no profile is listed for it.
+function ownProfile(name: string): Profile | undefined {
+  const provider = providers().find((p) => p.id === name);
+  return provider && { name, configDir: provider.baseDir(), color: PALETTE[0], provider: provider.id };
+}
+
 export async function loginProfile(options: LoginOptions) {
   const { name, all = false, provider: id, now = new Date() } = options;
   if (!all && !name) throw new Error("Usage: dotagents login <profile>, or dotagents login --all");
-  const profile = !all && name ? findProfile(name, id) : undefined;
+  const profile = !all && name ? (findProfile(name, id) ?? ownProfile(name)) : undefined;
   if (name && !all && !profile) throw new Error(`There is no profile named ${name}`);
   requireFolders();
   if (profile) return signIn(providerFor(profile), profile, options);

@@ -2,7 +2,8 @@
 // ~/.dotagents/ (or $DOTAGENTS_STATE_DIR):
 // - workspaces.json: the workspaces tracked since `dotagents init` (until `dotagents untrack`),
 //   so `dotagents update --all` can reach all of them;
-// - profiles.json: the profiles of this machine, each with its config folder;
+// - profiles.json: the profiles added on this machine, each with its config folder; the account signed
+//   in in the agent's own folder needs none (ownAccounts);
 // - current.json: the profile of each provider new sessions open in;
 // - machine.json: what install found about this machine: the other side (Windows from WSL, WSL
 //   from Windows), whose caches the usage reads too;
@@ -16,6 +17,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { defaultConfigDir, signedIn } from "../claude-code.ts";
 import { samePath } from "../common.ts";
 import { state } from "../state.ts";
 
@@ -120,13 +122,53 @@ const isProfile = (v: unknown): v is Profile => {
   return typeof v === "object" && v !== null && typeof a.name === "string" && typeof a.configDir === "string" && typeof a.color === "string" && (a.default === undefined || typeof a.default === "boolean") && (a.provider === undefined || a.provider === "claude" || a.provider === "chatgpt");
 };
 
-export function loadProfiles(): Profile[] {
+// The profiles in the file: the ones someone added.
+export function recordedProfiles(): Profile[] {
   const file = profilesFile();
   const data = readStateFile(file, PROFILES.version);
   const list = data?.profiles ?? [];
   if (!Array.isArray(list) || !list.every(isProfile)) throw new Error(`${file} has an invalid profile list; fix it or delete it`);
   return list;
 }
+
+const signedInToCodex = (home: string) => {
+  try {
+    return typeof JSON.parse(fs.readFileSync(path.join(home, "auth.json"), "utf8"))?.tokens?.id_token === "string";
+  } catch {
+    return false;
+  }
+};
+
+// The account signed in in each agent's own folder is a profile with nothing recorded, named after its
+// provider: who it is comes from its login. One recorded with that folder, and not
+// one of its own, takes its place.
+// folders: where each is, as that side spells it, and whether an account is signed in there.
+function ownAccounts(recorded: Profile[], folders: Record<ProviderId, { configDir: string; signedIn: () => boolean }>): Profile[] {
+  return (["claude", "chatgpt"] as const).flatMap((id, i) => {
+    const { configDir, signedIn } = folders[id];
+    const taken = recorded.some((p) => providerOf(p) === id && (p.name === id || !hasOwnFolder(p)));
+    return taken || !signedIn() ? [] : [{ name: id, configDir, color: PALETTE[i], default: true, ...(id === "claude" ? {} : { provider: id }) }];
+  });
+}
+
+// Codex's own folder: CODEX_HOME, or ~/.codex. In a session of another account CODEX_HOME is that
+// account's folder, so it is the one the account without its own uses.
+export function codexHome() {
+  const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+  const profiles = recordedProfiles().filter((p) => providerOf(p) === "chatgpt");
+  if (!profiles.some((p) => hasOwnFolder(p) && samePath(p.configDir, home))) return home;
+  return profiles.find((p) => !hasOwnFolder(p))?.configDir ?? path.join(os.homedir(), ".codex");
+}
+
+// Every profile of this machine: the agents' own accounts and the recorded ones.
+export function loadProfiles(): Profile[] {
+  const recorded = recordedProfiles();
+  const [claude, codex] = [defaultConfigDir(), codexHome()];
+  return [...ownAccounts(recorded, { claude: { configDir: claude, signedIn: () => signedIn(claude) !== null }, chatgpt: { configDir: codex, signedIn: () => signedInToCodex(codex) } }), ...recorded];
+}
+
+// Whether a profile is in the file, not just an agent's own account.
+export const isRecorded = (p: Profile) => recordedProfiles().some((r) => same(r, p.name, providerOf(p)));
 
 // The Claude profiles: what every part that reads Claude Code's files and logins works on.
 export const claudeProfiles = () => loadProfiles().filter((p) => providerOf(p) === "claude");
@@ -161,7 +203,7 @@ export const profileArg = (name: string, provider: ProviderId) => (loadProfiles(
 // Adds the profile or replaces the one with the same name and provider. Only one profile of each
 // provider is the default.
 export function saveProfile(profile: Profile) {
-  const all = loadProfiles();
+  const all = recordedProfiles();
   if (profile.default) for (const a of all) if (providerOf(a) === providerOf(profile)) delete a.default;
   const i = all.findIndex((a) => same(a, profile.name, providerOf(profile)));
   const entry = { ...profile };
@@ -173,7 +215,7 @@ export function saveProfile(profile: Profile) {
 }
 
 export function removeProfile(name: string, provider: ProviderId) {
-  const all = loadProfiles();
+  const all = recordedProfiles();
   const kept = all.filter((a) => !same(a, name, provider));
   writeProfiles(kept);
   return kept.length < all.length;
@@ -289,7 +331,16 @@ export function peerPath(native: string, peer: Peer) {
   return null;
 }
 
-// The default Codex folder is safe to use only when no profile configures one.
+const peerOwnAccounts = (peer: Peer, recorded: Profile[]) => {
+  const native = (name: string) => (/^[a-z]:/i.test(peer.nativeHome) ? path.win32 : path.posix).join(peer.nativeHome, name);
+  return ownAccounts(recorded, {
+    claude: { configDir: native(".claude"), signedIn: () => signedIn(path.join(peer.home, ".claude"), peer.home) !== null },
+    chatgpt: { configDir: native(".codex"), signedIn: () => signedInToCodex(path.join(peer.home, ".codex")) },
+  });
+};
+
+// The other side's profiles, as loadProfiles lists this side's. Its default Codex folder is safe to use
+// only when no profile configures one.
 export function peerProfiles(peer: Peer): { profiles: Profile[] } | { error: string } {
   const file = path.join(peerStateDir(peer), PROFILES.name);
   let text: string;
@@ -300,7 +351,7 @@ export function peerProfiles(peer: Peer): { profiles: Profile[] } | { error: str
     if (code === "ENOENT") {
       try {
         // A dangling link is still a configured profiles file.
-        if (!fs.lstatSync(file, { throwIfNoEntry: false })) return { profiles: [] };
+        if (!fs.lstatSync(file, { throwIfNoEntry: false })) return { profiles: peerOwnAccounts(peer, []) };
       } catch {
         // The file's absence could not be confirmed.
       }
@@ -316,7 +367,7 @@ export function peerProfiles(peer: Peer): { profiles: Profile[] } | { error: str
   if (![1, 2, 3, PROFILES.version].includes(data?.version ?? 0)) return { error: `${file} has an unsupported format version; check dotagents on both sides` };
   if (Array.isArray(data.profiles) && data.profiles.some((p) => p?.provider === "codex")) return { error: `${file} uses the legacy codex provider; migrate it to chatgpt on ${peer.name}` };
   if (!Array.isArray(data.profiles) || !data.profiles.every(isProfile)) return { error: `${file} has an invalid profile list` };
-  return { profiles: data.profiles };
+  return { profiles: [...peerOwnAccounts(peer, data.profiles), ...data.profiles] };
 }
 export type Machine = { peer?: Peer };
 

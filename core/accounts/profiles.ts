@@ -9,7 +9,7 @@ import path from "node:path";
 import { defaultConfigDir } from "../claude-code.ts";
 import { isWindows, lstat, removeGenerated, samePath } from "../common.ts";
 import { type Shortcuts, applyDesktop, powershellShortcuts, removeDesktop, verifyDesktop } from "../machine/desktop.ts";
-import { PALETTE, claudeProfiles, type Profile, type ProviderId, findProfile, loadProfiles, moveState, profileArg, profilesFile, providerOf, removeProfile, saveProfile } from "../machine/machine-state.ts";
+import { PALETTE, claudeProfiles, type Profile, type ProviderId, findProfile, isRecorded, loadProfiles, moveState, profileArg, profilesFile, providerOf, removeProfile, saveProfile } from "../machine/machine-state.ts";
 import { checkItem, checkWarn, displayPath, report, section } from "../output/output.ts";
 import { state } from "../state.ts";
 import { assignFolders, folderFor, moveFolders, moveLogins, prepareFolder, requireFolders, syncCurrent, verifyFolder } from "./folders.ts";
@@ -56,16 +56,19 @@ export function setUpProfile(
   requireFolders();
   const all = loadProfiles();
   // A profile of another provider may have this name: the same person's account at the other company
-  const own = all.filter((a) => providerOf(a) === provider);
+  const own = all.filter((a) => providerOf(a) === provider && isRecorded(a));
   const prior = own.find((a) => a.name === name);
+  if (!prior && providers().some((p) => p.id === name)) throw new Error(`'${name}' is the name of the account in the agent's own folder; choose another`);
   const twin = all.find((a) => a.name === name && providerOf(a) !== provider);
   // The default profile is the one the normal Desktop app opens: one per provider
   const otherDefault = own.find((a) => a.default && a.name !== name);
   if (isDefault && otherDefault) throw new Error(`${otherDefault.name} is already the default ${kind.labels.profile}`);
+  const configDir = folderFor(kind, name, { prior, isDefault });
+  const others = all.filter((a) => a.name !== name && !samePath(a.configDir, configDir));
   const profile: Profile = {
     name,
-    configDir: folderFor(kind, name, prior),
-    color: color ?? prior?.color ?? twin?.color ?? PALETTE[all.filter((a) => a.name !== name).length % PALETTE.length],
+    configDir,
+    color: color ?? prior?.color ?? twin?.color ?? PALETTE[others.length % PALETTE.length],
     ...(kind === providers()[0] ? {} : { provider: kind.id }),
     ...(isDefault || prior?.default ? { default: true } : {}),
   };
@@ -81,6 +84,7 @@ export function setUpProfile(
 export function dropProfile(name: string, { desktop = desktopDefault(), provider }: DesktopOption & { provider?: ProviderId } = {}) {
   const profile = findProfile(name, provider);
   if (!profile) throw new Error(`There is no profile named ${name}`);
+  if (!isRecorded(profile)) throw new Error(`${name} is the account signed in in ${displayPath(profile.configDir)}, not an added profile: there is nothing to remove`);
   if (lstat(launcherFile(name))) {
     section("Launcher");
     removeGenerated(launcherFile(name));
@@ -111,7 +115,8 @@ export async function installProfiles(repo: string, { desktop = desktopDefault()
     for (const { profile } of assigned) if (!samePath(profile.configDir, provider.baseDir())) prepareFolder(repo, provider, profile.configDir);
     const records = () => assigned.forEach(({ profile, prior }) => samePath(prior.configDir, profile.configDir) || record(profile, prior));
     await moveLogins(provider, assigned.map((a) => a.profile), records);
-    for (const { profile } of assigned) applyProfile(repo, profile, desktop);
+    // An agent's own account opens in the normal app, which needs no shortcut
+    for (const { profile } of assigned) applyProfile(repo, profile, isRecorded(profile) ? desktop : null);
     syncCurrent(provider);
   }
 }
@@ -126,7 +131,7 @@ export function verifyProfiles({ desktop = desktopDefault() }: DesktopOption = {
   for (const provider of providers()) {
     const seen = new Map<string, string>();
     for (const profile of provider.profiles()) {
-      if (desktop) verifyDesktop(profile.name, profile.default, provider.desktop);
+      if (desktop && isRecorded(profile)) verifyDesktop(profile.name, profile.default, provider.desktop);
       verifyFolder(provider, profile);
       const account = provider.account(profile);
       if (!account) {

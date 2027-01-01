@@ -8,8 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { installProfiles, verifyProfiles } from "../../core/accounts/profiles.ts";
-import { codexHome } from "../../core/accounts/providers/codex-config.ts";
-import { loadCopies, loadCurrent, loadProfiles, peerStateDir, saveProfile, stateDir } from "../../core/machine/machine-state.ts";
+import { codexHome, loadCopies, loadCurrent, loadProfiles, peerStateDir, saveProfile, stateDir } from "../../core/machine/machine-state.ts";
 import { state } from "../../core/state.ts";
 import { REPO, quiet } from "../helpers.ts";
 
