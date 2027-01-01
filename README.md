@@ -102,7 +102,7 @@ The agent files live next to the repositories, never inside them. `new` clones s
 
 ### Several accounts, one view
 
-A profile is one Claude account, for Claude Code, or one ChatGPT account, for Codex. Every profile has its own real folder, `~/.dotagents/accounts/<name>/` (`claude` or `codex`), with the conversations, the skills and the configuration shared, so history is the same whichever is in use. One profile of each provider keeps `~/.claude` (`~/.codex`) as an alias to its folder: a symlink, a junction on Windows, or a bind mount on WSL (so the Desktop app sees a real folder from Windows). `switch` chooses the account new sessions open in, on one side of the machine or both; the sessions already open stay in theirs. `usage` and the sidebar show what each account has used, asked of Anthropic or OpenAI. On Windows, each profile also gets its own Desktop app.
+dotagents uses the accounts already signed in in `~/.claude` and `~/.codex`, one per provider, with nothing to add: their name, e-mail and plan come from the login. A profile is for another account you hold. It has a folder of its own, `~/.dotagents/accounts/<name>/` (`claude` or `codex`), with the conversations, the skills and the configuration shared, so history is the same whichever is in use. `switch` chooses the account new sessions open in, on one side of the machine or both; the sessions already open stay in theirs. `usage` and the sidebar show what each account has used, asked of Anthropic or OpenAI. On Windows, each profile also gets its own Desktop app.
 
 One account is enough: everything works the same with a single profile. More than one is for a person who holds several seats in their own name, under each provider's terms; see [Several accounts and the providers' terms](docs/security.md#several-accounts-and-the-providers-terms).
 
@@ -164,16 +164,17 @@ app-workspace/
 └── app/                  the git clone: only the project's own files
 ```
 
-With more than one Claude account:
+With a second Claude account:
 
 ```bash
-dotagents profile add work # one profile per Claude account
-dotagents switch work # its login in ~/.claude, on both sides; --here for this side only
+dotagents profile add work # a folder of its own; the first account stays in ~/.claude
+dotagents login work # once on each side
+dotagents switch work # new sessions open in it, on both sides; --here for this side only
 dotagents usage --refresh # every account's usage, asked of Anthropic
 dotagents start # the local API the dotagents sidebar reads
 ```
 
-For ChatGPT, run `dotagents profile add work-gpt --provider chatgpt`, then `dotagents login work-gpt` on each side. The [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) shows ChatGPT accounts from its builds that speak API 3.
+For a second ChatGPT account, run `dotagents profile add work-gpt --provider chatgpt`, then `dotagents login work-gpt` on each side. The [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) shows ChatGPT accounts from its builds that speak API 3.
 
 More in [Getting started](docs/getting-started.md), including WSL and npm without `sudo`. What changed in each version is in the [CHANGELOG](CHANGELOG.md).
 

@@ -28,7 +28,7 @@ git rm -r --cached AGENTS.md .claude
 
 **A `.bak-<date>` file appeared.** dotagents replaced a file it didn't generate and kept the old one next to it. Compare them and delete the backup when you're done.
 
-**`~/.claude` or `~/.codex` isn't where it used to be.** Since each account has its own real folder under `~/.dotagents/accounts/<name>/`, the agent's own path is an alias to the account assigned to it (symlink, junction on Windows, bind mount from `/etc/fstab` on WSL). `dotagents install` makes or repairs it; `dotagents profile list` fails its item when it is a plain folder, points at another folder, or on WSL isn't recorded in fstab. If both the old path and the account folder have files, or the old path points at another profile's folder, `install` stops and says what to move first. In WSL the mount is done as root through `wsl.exe`; if that fails, the error gives the `mount --bind` command to run yourself.
+**An account shows as `claude` or `chatgpt`.** It is the one signed in in the agent's own folder (`~/.claude`, `~/.codex`), which needs no profile. To give it a name, run `dotagents profile add <name> --default`, with `--provider chatgpt` for Codex's.
 
 ## Limits
 

@@ -11,7 +11,7 @@ dotagents <command> [options]
 | [`settings pull [--from <profile>]`](#dotagents-settings-pull) | Brings a change from the local Claude Code settings copy into the configuration repository. |
 | [`doctor`](#dotagents-doctor) | Checks Node.js, the connection to the other side and the profiles' logins. |
 | [`logs [--side <side>]`](#dotagents-logs) | Shows the latest entries from the core, sidebar and host logs. |
-| [`profile add <name>`](#dotagents-profile-add) | Adds one Claude or ChatGPT account, with its own Desktop launcher on Windows. |
+| [`profile add <name>`](#dotagents-profile-add) | Adds another Claude or ChatGPT account, with its own Desktop launcher on Windows. |
 | [`profile list`](#dotagents-profile-list) | Lists the profiles and checks them. |
 | [`profile remove <name>`](#dotagents-profile-remove) | Forgets a profile; its folder and login are kept. |
 | [`start [--port <n>]`](#dotagents-start) | Starts the accounts' local API on 127.0.0.1, live, which the dotagents sidebar reads. |
@@ -35,15 +35,11 @@ dotagents <command> [options]
 
 ## dotagents install
 
-Writes the global configuration where Claude Code reads it: `~/.claude` and the folder of every [profile](#dotagents-profile-add), and on Windows each profile's Desktop app (and it removes the launcher of the tray panel, which an earlier version put in the Startup folder). See [Global configuration](global-configuration.md) for exactly what goes where.
+Writes the global configuration where Claude Code reads it: `~/.claude` and the folder of every [profile](#dotagents-profile-add), and on Windows each profile's Desktop app. See [Global configuration](global-configuration.md) for exactly what goes where.
 
-It also gives each profile its real folder: `<state>/accounts/<name>/claude` or `codex` (ADR 0010). The profile assigned to the agent's own path keeps `~/.claude` (or `~/.codex`, `$CODEX_HOME` when set) in `profiles.json` and as an alias to its real folder. On the first run what was there moves into the folder; where the alias sits depends on the system:
+The account signed in in `~/.claude` (and in `~/.codex`, or `$CODEX_HOME` when set) needs no profile: `install` configures its folder and makes it the current one. A profile added for another account has a folder of its own, `<state>/accounts/<name>/claude` or `codex` (ADR 0010).
 
-- **Linux and macOS:** a symlink.
-- **Windows:** a junction.
-- **WSL:** a bind mount from the real folder, recorded in `/etc/fstab` with `bind,nofail` so it comes back at boot. Windows reaches WSL through `\\wsl.localhost`, which doesn't follow a Linux symlink, and Claude Desktop's Code tab in WSL mode needs a real folder there. `install` runs the mount and writes fstab as root through `wsl.exe`, in the distro `WSL_DISTRO_NAME` names or the only one installed (with several and no variable, it stops and asks for the variable). `~/.claude.json` stays the real file in your home folder: it isn't mounted as a file, which can make an atomic rename fail.
-
-When an earlier version left several profiles on one folder, the default profile remains the one assigned to the agent's own path and each other gets its own. A live Claude Code session stops the move; close it and run `install` again. An alias that leads to another profile's folder, an overlapping target, or files in both the old path and the new folder stop the install with what to move. If moving or mounting fails, the data and the old alias go back to where they were, so the next run resumes. The logins earlier versions kept in a vault (`<state>/vault/`) also move to the folders: each is written in its folder and checked before the one in the agent's folder is replaced, and leaves the vault last, so an interrupted run is finished by the next one. The account that was in use stays the current one. A login in the agent's folder of an account no profile has is kept in `<state>/vault/unknown-<time>/login.json`. Run it on both sides. Until then `switch`, `login`, `usage` and `start` stop and say so, and an older dotagents refuses the new `profiles.json` instead of misreading it.
+When an earlier version left several profiles on one folder, the default profile keeps the agent's own and each other gets its own. The logins earlier versions kept in a vault (`<state>/vault/`) also move to the folders: each is written in its folder and checked before the one in the agent's folder is replaced, and leaves the vault last, so an interrupted run is finished by the next one. The account that was in use stays the current one. A login in the agent's folder of an account no profile has is kept in `<state>/vault/unknown-<time>/login.json`. Run it on both sides. Until then `switch`, `login`, `usage` and `start` stop and say so, and an older dotagents refuses the new `profiles.json` instead of misreading it.
 
 ```bash
 dotagents install --dry-run    # show what would change
@@ -98,13 +94,13 @@ Shows where the logs are on each side (`<state>/logs/`, the other side's through
 ## dotagents profile add
 
 ```bash
-dotagents profile add work --default     # the account the normal Desktop app opens
-dotagents profile add hopper --provider chatgpt --default   # the ChatGPT account the normal ChatGPT app opens
-dotagents profile add personal           # a second account
-dotagents profile add personal --color '#376B80'
+dotagents profile add work # a second Claude account
+dotagents profile add work --provider chatgpt # a second ChatGPT account
+dotagents profile add home --default # optional: a name for the account in ~/.claude
+dotagents profile add work --color '#376B80'
 ```
 
-A profile represents one account the person holds, signed in in a folder of its own (ADR 0010): `<state>/accounts/<name>/claude` or `codex`. The first one of each provider, or the one marked default, keeps the agent's own path (`~/.claude`, `~/.codex`, `$CODEX_HOME` when you set one) in `profiles.json` as an alias to its real folder; `install` makes the alias (a symlink or junction, or a bind mount in WSL) and moves what was in the old path there. A `~/.claude-<name>` or `~/.codex-<name>` of an earlier version is also moved there by `install`, login included; close that account's sessions first (on macOS, where the login is in the keychain, sign in again after). Two profiles of the same provider can't hold the same account.
+The account signed in in the agent's own folder (`~/.claude`, `~/.codex`, or `$CODEX_HOME` when you set one) is there without being added: the listings call it `claude` or `chatgpt`, after its provider, and who it is comes from its login. `profile add` is for another account the person holds, signed in in a folder of its own (ADR 0010): `<state>/accounts/<name>/claude` or `codex`. With `--default` it gives a name to the account in the agent's own folder instead. When nobody is signed in there, the first profile added takes that folder. `claude` and `chatgpt` can't be given to a profile. A `~/.claude-<name>` or `~/.codex-<name>` of an earlier version is moved to its place by `install`, login included; close that account's sessions first (on macOS, where the login is in the keychain, sign in again after). Two profiles of the same provider can't hold the same account.
 
 What isn't of the account is shared by link with the agent's own folder (a junction for folders on Windows), so every account lists the same conversations and has the same skills:
 
@@ -121,7 +117,7 @@ For a Claude profile, `profile add`:
 - records the profile in `profiles.json`, next to `workspaces.json` (its format is [The profiles file](profiles-file.md));
 - on Windows, gives the profile a Claude Desktop app, so the accounts can be open at the same time: a launcher `claude-desktop-<name>.vbs` and the Start menu shortcut "Claude <Name>" ("Claude Personal", "Claude My Work"). For a profile other than the default one, it also creates the data folder `%APPDATA%\Claude-<name>`, and the shortcut starts a second app with `--user-data-dir`, which keeps its own sign-in and chats. Every app's launcher clears `CLAUDE_CONFIG_DIR`, so the Code tab uses `~/.claude`. The default profile's shortcut opens the normal app. The shortcut takes the profile's icon, `assets/claude-<name>.ico`, when the repository has one, and the app's otherwise. Each profile also gets its own taskbar button, with its icon and name: the shortcut carries an AppUserModelID of its own (`dotagents.claude.<name>`), and the launcher starts a small hidden watcher (`claude-taskbar.ps1`) that gives the instance's windows the same ID and ends when the instance closes. The same watcher gives the instance the profile's look: the window title ("Claude Personal", in Alt+Tab and the taskbar preview) and icon, and the notification-area icon with its tooltip. Claude puts its own title and tray icon back now and then, so the watcher sets them again (the tray icon every 10 seconds); the tray part relies on how Electron numbers its icons, not on a documented interface, so an app update may bring Claude's own icon back. After an app update, which reopens only the normal app, the button comes back the next time the profile opens through its shortcut. Without Claude Desktop installed, it only notes so.
 
-Then sign the profile in, once on each side: [`dotagents login personal`](#dotagents-login). The first profile keeps the login already in the agent's own folder. In the second Desktop app, sign in with **e-mail and code**: Google sign-in returns to the normal app. Links `claude://` also open the normal app, and an app update reopens only the normal one. Running it again changes nothing.
+Then sign the profile in, once on each side: [`dotagents login work`](#dotagents-login). The account in the agent's own folder keeps its login; when it runs out, `dotagents login claude` (or `chatgpt`) renews it. In the second Desktop app, sign in with **e-mail and code**: Google sign-in returns to the normal app. Links `claude://` also open the normal app, and an app update reopens only the normal one. Running it again changes nothing.
 
 - One profile of each provider is the default: the one the normal Desktop app opens (Claude Desktop for Claude, the ChatGPT app for ChatGPT).
 - `--provider chatgpt` makes it a ChatGPT account for Codex (ADR 0007), with no Claude configuration. Sign it in once on each side with [`dotagents login <name>`](#dotagents-login). On Windows it gets a ChatGPT app of its own, as a Claude profile gets Claude Desktop: a launcher `chatgpt-desktop-<name>.vbs` and the Start menu shortcut "ChatGPT <Name>". The ChatGPT app runs Codex inside it, which reads its login from `CODEX_HOME`: the default profile's shortcut opens the normal app, on `~/.codex`, so it shows the account of the profile that uses that folder; any other profile's starts a second app with `--user-data-dir=%APPDATA%\ChatGPT-<name>` and `CODEX_HOME` set to `codex-home` inside that folder, where you sign in once, apart from the profile's own folder. The icon is `assets/chatgpt-<name>.ico` when the repository has one. It gets its own taskbar button and look as a Claude profile does: the shortcut's AppUserModelID is `dotagents.chatgpt.<name>`, and the same watcher (`claude-taskbar.ps1`, started with `-Exe ChatGPT.exe`) gives the instance's windows that ID, the title "ChatGPT <Name>" and the icon. The notification-area icon stays the ChatGPT app's: the app registers it by a GUID, one for the executable, so every instance shares a single tray icon and there is none per profile to change.
@@ -144,10 +140,10 @@ Forgets the profile and, on Windows, deletes its Desktop launcher and Start menu
 ## dotagents switch
 
 ```bash
-dotagents switch                   # the profiles, and which are the current ones
-dotagents switch personal          # new sessions open in personal, on WSL and on Windows
-dotagents switch personal --here   # only on this side
-dotagents switch turing --provider chatgpt   # a name a Claude and a ChatGPT profile share
+dotagents switch # the profiles, and which are the current ones
+dotagents switch personal # new sessions open in personal, on WSL and on Windows
+dotagents switch personal --here # only on this side
+dotagents switch turing --provider chatgpt # a name a Claude and a ChatGPT profile share
 ```
 
 For one person who holds several seats. Each account is signed in in its own folder, all at the same time; `switch` chooses, for its provider, the one new sessions open in, and writes that in `current.json` in the state folder, with the variable that opens the folder (`CLAUDE_CONFIG_DIR` or `CODEX_HOME`; `null` for the agent's own folder, where the variable has to be away). No login is moved or copied.
@@ -161,9 +157,9 @@ It stops when the profile isn't signed in on this side, and warns, still switchi
 ## dotagents run
 
 ```bash
-dotagents run personal                 # Claude Code in personal's account
-dotagents run personal -- --resume     # what comes after -- goes to it
-dotagents run turing --provider chatgpt   # Codex, when the name is of two profiles
+dotagents run personal # Claude Code in personal's account
+dotagents run personal -- --resume # what comes after -- goes to it
+dotagents run turing --provider chatgpt # Codex, when the name is of two profiles
 ```
 
 Opens the profile's agent in this terminal, in its account, whatever the current one is, and exits with its code. It is the plain command with the folder's variable set, or taken away for the agent's own folder.
@@ -171,9 +167,9 @@ Opens the profile's agent in this terminal, in its account, whatever the current
 ## dotagents login
 
 ```bash
-dotagents login personal   # sign personal in on this side
-dotagents login --all      # every profile whose login runs out, was refused or isn't there
-dotagents login turing --provider chatgpt   # a name a Claude and a ChatGPT profile share
+dotagents login personal # sign personal in on this side
+dotagents login --all # every profile whose login runs out, was refused or isn't there
+dotagents login turing --provider chatgpt # a name a Claude and a ChatGPT profile share
 ```
 
 Signs a profile in, the first time and again when its login runs out (a Claude login lasts a few weeks, and no renewal extends it: `profile list` says when each one ends). The same way for both providers:
@@ -188,11 +184,11 @@ The other accounts aren't touched, and dotagents' lock is held only around the w
 ## dotagents usage
 
 ```bash
-dotagents usage            # every profile: the 5-hour window, the week, per-model weeks
+dotagents usage # every profile: the 5-hour window, the week, per-model weeks
 dotagents usage --refresh # ask Anthropic and OpenAI for fresh numbers first
-dotagents usage --short    # one line per profile, for a status line
-dotagents usage --json     # the data, for scripts
-dotagents usage --spend    # what 1% of each window costs, and where the spend went
+dotagents usage --short # one line per profile, for a status line
+dotagents usage --json # the data, for scripts
+dotagents usage --spend # what 1% of each window costs, and where the spend went
 ```
 
 For Claude, shows the newer of Claude Code's cache (`cachedUsageUtilization` in `~/.claude.json`, or `<folder>/.claude.json`) and the last reading from Anthropic. For ChatGPT, shows the last reading from the Codex app-server. Live readings are kept in `<state>/usage/<profile>.json`. Without `--refresh` it makes no network call. If the other side's profile file is unreadable or incompatible, the CLI tells you why it skips that side's Codex data. The default Codex folder is used only when no ChatGPT profile configures a folder. Without profiles, it shows the Claude login in `~/.claude`.

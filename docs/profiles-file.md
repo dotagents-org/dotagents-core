@@ -1,10 +1,10 @@
 # The profiles file
 
-`profiles.json` lists the profiles of a machine: one per account the person holds, a Claude account or, from version 2, a ChatGPT one for Codex (named `chatgpt` from version 3). It is the contract between the parts of dotagents that share the profiles: `dotagents profile add/remove` writes it, and everything else (installing the configuration into each profile's config folder, pointing each profile's memory at a workspace, `switch`, `usage`, `start`) reads it. Another tool that reads or writes it follows this page.
+`profiles.json` lists the profiles added on a machine, each an account the person holds: a Claude account or, from version 2, a ChatGPT one for Codex (named `chatgpt` from version 3). It is the contract between the parts of dotagents that share the profiles: `dotagents profile add/remove` writes it, and everything else (installing the configuration into each profile's config folder, pointing each profile's memory at a workspace, `switch`, `usage`, `start`) reads it. Another tool that reads or writes it follows this page.
 
 ## Where
 
-`profiles.json` in the machine's state folder: `$DOTAGENTS_STATE_DIR`, or `~/.dotagents`. `install` can configure both agents without a profiles file.
+`profiles.json` in the machine's state folder: `$DOTAGENTS_STATE_DIR`, or `~/.dotagents`. The file is absent until a profile is added: the account signed in in the agent's own folder isn't in it. A reader adds that account by itself, named `claude` or `chatgpt`, unless a profile of that provider has the agent's own folder or that name.
 
 ## Format
 
@@ -23,7 +23,7 @@
 | `version` | number | The format: `4`, since each profile has a folder of its own. `1` to `3` are earlier ones, where the profiles of a provider shared one; `install` brings them to `4`. |
 | `profiles` | array | The profiles, in the order they were added. |
 | `name` | string | The profile's name: lowercase letters, digits and dashes. Unique. |
-| `configDir` | string | The account's folder, an absolute path: what `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to. The profile assigned to the agent's own path keeps `~/.claude` (`~/.codex`, or `$CODEX_HOME`) there even though its real folder is `<state>/accounts/<name>/claude` or `codex`: that path is an alias to the real folder (symlink, junction on Windows, bind mount on WSL), and the profile is opened with the variable away. No two profiles share one. |
+| `configDir` | string | The account's folder, an absolute path: what `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to. For a profile in the agent's own folder (`~/.claude`, `~/.codex` or `$CODEX_HOME`), the agent is opened with the variable away. No two profiles share one. |
 | `color` | string | Its color, `#RRGGBB`. |
 | `default` | boolean, optional | `true` on the profile the normal Desktop app of its provider opens (Claude Desktop, or the ChatGPT app); at most one per provider. Absent otherwise. |
 | `provider` | string, optional | Whose account it holds and which agent it opens: `claude` (a Claude account, for Claude Code) or `chatgpt` (a ChatGPT account, for Codex). Absent means `claude`, and a writer leaves it out for a Claude profile. |
