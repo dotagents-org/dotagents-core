@@ -27,19 +27,19 @@ Every answer and every event starts with `"apiVersion"` (see [The version rule](
   "version": 2,
   "generatedAt": "2026-11-16T12:00:00.000Z",
   "profiles": [
-    { "name": "turing", "provider": "claude", "plan": "team", "color": "#D77655", "default": true,
+    { "name": "claude", "provider": "claude", "plan": "team", "color": "#D77655", "default": true,
       "account": { "name": "Ana", "email": "ana@example.com" },
       "state": "ok", "fetchedAt": "2026-11-16T11:59:10.000Z", "source": "live", "avatar": "ok", "working": false,
       "activity": { "working": 0, "waiting": 0 },
       "windows": [{ "kind": "session", "pct": 72, "resetsAt": "2026-11-16T15:17:00.000Z", "reset": false, "elapsedPct": 34,
                     "projection": { "atResetPct": 210, "runsOutAt": "2026-11-16T12:40:00.000Z" } }] },
-    { "name": "hopper", "provider": "chatgpt", "plan": "team", "color": "#7B61A8", "account": null,
+    { "name": "chatgpt", "provider": "chatgpt", "plan": "team", "color": "#7B61A8", "account": null,
       "state": "no-data", "fetchedAt": null, "windows": [], "avatar": "asleep", "working": false }
   ],
   "sides": ["WSL", "Windows"],
   "peer": { "name": "Windows", "up": true },
-  "slots": { "claude": { "WSL": "turing", "Windows": "turing" }, "chatgpt": { "WSL": "hopper" } },
-  "current": { "claude": { "profile": "turing", "state": "ok" }, "chatgpt": { "profile": "hopper", "state": "asleep" } }
+  "slots": { "claude": { "WSL": "claude", "Windows": "claude" }, "chatgpt": { "WSL": "chatgpt" } },
+  "current": { "claude": { "profile": "claude", "state": "ok" }, "chatgpt": { "profile": "chatgpt", "state": "asleep" } }
 }
 ```
 
