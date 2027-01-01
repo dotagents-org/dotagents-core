@@ -67,8 +67,8 @@ A profile:
 | `state` | `ok`, `stale` (older than 6 hours), `no-data` (signed in, nothing was read yet), `not-signed-in` or `other-account` (the cache is of an earlier sign-in; Claude only). |
 | `fetchedAt` | When the numbers were read, ISO, or `null`. |
 | `windows` | The usage windows, empty when there are no numbers (never 0% made up). Each: `kind` (`session`, `week` or `model-week`, with `model`), `pct`, `resetsAt` (ISO or `null`), `reset` (the reset time has passed), `elapsedPct` (how much of the window has gone by) and `projection` (`{ atResetPct, runsOutAt? }`, `{ from }` while the window is young, or `null`). Codex has `session` and `week` only. |
-| `avatar` | The state for the avatar: the most urgent of `error`, `limit`, `waiting`, `warn`, `ok`, `asleep`. |
-| `working` | A session works on the profile (its avatar hops). Only a Claude profile can have it `true`. |
+| `avatar` | The state to show: the most urgent of `error`, `limit`, `waiting`, `warn`, `ok`, `asleep`. |
+| `working` | A session works on the profile. Only a Claude profile can have it `true`. |
 | `source` | `cache` (Claude Code's) or `live` (asked of Anthropic, or of `codex app-server`); present with numbers. |
 | `from` | The other side's name, when the numbers came from there (Claude or ChatGPT). |
 | `activity` | `{ working, waiting }`: the profile's running sessions, for a Claude profile, both sides counted. |

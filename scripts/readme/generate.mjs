@@ -1,5 +1,5 @@
 // Generates the README's diagrams into assets/readme/, each in a light and a dark version (the
-// README picks one with <picture>). The avatars' pictures live with the avatars, in dotagents-sidebar.
+// README picks one with <picture>).
 //   node scripts/readme/generate.mjs
 // GitHub shows these through <img>, so they carry no web fonts and no scripts; the motion is SMIL.
 
@@ -151,7 +151,7 @@ write("git-clean", (t) => {
 
 // --- Several accounts, one view ----------------------------------------------------------------
 write("accounts", (t) => {
-  // Each account as a plain square in its color; its avatar lives in the dotagents sidebar.
+  // Each account as a plain square in its color.
   const tile = (color, round) => (round ? `<circle cx="50" cy="50" r="40" fill="${color}"/>` : `<rect x="12" y="12" width="76" height="76" rx="18" fill="${color}"/>`);
   let b = group(t, { x: 0, y: 0, w: 300, h: 300, label: "profiles" });
   b += card(t, { x: 20, y: 40, w: 260, h: 110, title: "work", lines: ["a Claude account,", "its login in a vault", "per side"], icon: tile(t.work), accent: t.work });

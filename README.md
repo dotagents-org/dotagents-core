@@ -113,7 +113,7 @@ One account is enough: everything works the same with a single profile. More tha
   </picture>
 </p>
 
-In VS Code, each account has an avatar whose eyes and corner dot show its state: see the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar#the-accounts). In the terminal, the same numbers:
+In VS Code, the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) shows each account's usage. In the terminal, the same numbers:
 
 <p align="center">
   <picture>
