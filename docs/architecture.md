@@ -8,7 +8,7 @@ dotagents-core/
 ├── standards/                 the .agents/ and .artifacts/ standards
 ├── templates/workspace/       AGENTS.md and INDEX.md for new workspaces
 ├── templates/config/          a generic configuration: the tests and the CI run against it, and it is where a new one starts
-├── assets/                    the logo and the README's pictures
+├── assets/                    the logo
 ├── docs/                      this documentation
 ├── cli.ts                     the dotagents command: reads the arguments, picks the command, prints the help
 ├── core/                      the data and the actions, drawing nothing (see below); common.ts, state.ts and claude-code.ts serve them all
@@ -40,45 +40,14 @@ The command is TypeScript run directly by Node (type stripping, no build step) w
 
 **Core and surfaces.** `core/` holds the data and the actions and draws nothing. A surface is a way in: the commands (`surfaces/cli/`) and the local API (`surfaces/web/`, which the dotagents sidebar reads over HTTP; the panel and everything else drawn live there). Nothing here draws a page. Each surface uses `core/` and never another surface; `cli.ts`, at the root, is the one place that picks one, and where `start` joins the command line to the web server (the actions it hands over are in `surfaces/web/actions.ts`). `test/boundaries.test.ts` fails when an import breaks the rule.
 
-The arrows point to what a part uses, and none runs in a circle (`test/boundaries.test.ts`). The accounts go one way: surfaces, then the coordination, then `providers.ts`, then each provider's files, then the storage they share. The table below gives each module's interface.
+Each part uses only the ones after it, and no import runs in a circle (`test/boundaries.test.ts`):
 
-```mermaid
-%%{init: {"look": "handDrawn", "handDrawnSeed": 3, "theme": "base", "themeVariables": {"fontFamily": "Geist Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", "fontSize": "14px", "primaryColor": "#171717", "primaryTextColor": "#ededed", "primaryBorderColor": "#171717", "lineColor": "#8f8f8f", "textColor": "#171717", "edgeLabelBackground": "#ededed", "clusterBkg": "transparent", "clusterBorder": "#8f8f8f", "titleColor": "#808080"}}}%%
-flowchart TB
-    subgraph surfaces["surfaces: the ways in"]
-        direction LR
-        cli["cli.ts + surfaces/cli/<br/>arguments, questions"]
-        web["surfaces/web/<br/>the local API"]
-    end
+1. **The surfaces:** `cli.ts` with `surfaces/cli/` (arguments, questions) and `surfaces/web/` (the local API).
+2. **What dotagents applies and reads:** `workspace.ts` (the standard), which uses `skills.ts` (own and third-party), `thirdparty.ts` (the catalog, npx) and `git.ts` (`.git/info/exclude`); `global.ts` (the machine level); `desktop.ts` with `taskbar.ts` (the Desktop apps on Windows); `sessions.ts` (list, delete).
+3. **The accounts,** in `core/accounts/`, one way too: the coordination (profiles, folders, switch, login, usage-refresh, snapshot), then `providers.ts` (the interface and the list), then each provider's files in `providers/`, then the storage they share (`vault.ts`, `usage-record.ts`).
+4. **What every module shares:** `claude-code.ts` (Claude Code's paths), `machine-state.ts` (what the machine remembers), `common.ts` (file actions, dry run), `output.ts` (events, never prints), `theme.ts` (colors and roles) and `state.ts` (the run).
 
-    subgraph features["core: what dotagents applies and reads"]
-        direction LR
-        workspace["workspace.ts<br/>the standard"] --> skills["skills.ts<br/>own + third-party"] --> thirdparty["thirdparty.ts<br/>catalog, npx"]
-        workspace --> git["git.ts<br/>.git/info/exclude"]
-        global["global.ts<br/>machine level"]
-        desktop["desktop.ts<br/>Desktop on Windows"] --> taskbar["taskbar.ts<br/>taskbar button"]
-        sessions["sessions.ts<br/>list, delete"]
-    end
-
-    subgraph accounts["core/accounts: one person's seats"]
-        direction LR
-        coordination["profiles, folders, switch, login,<br/>usage-refresh, snapshot"] --> providers["providers.ts<br/>the interface and the list"] --> adapters["providers/<br/>claude*.ts, codex*.ts"] --> storage["vault.ts, usage-record.ts<br/>logins and readings"]
-    end
-
-    subgraph shared["core: shared by every module"]
-        direction LR
-        paths["claude-code.ts<br/>Claude Code paths"]
-        memory["machine-state.ts<br/>what the machine remembers"]
-        common["common.ts<br/>file actions, dry run"]
-        output["output.ts<br/>events, never prints"]
-        theme["theme.ts<br/>colors and roles"]
-        run["state.ts<br/>the run"]
-    end
-
-    surfaces --> features --> shared
-    surfaces --> accounts --> shared
-    features --> accounts
-```
+The table below gives each module's interface.
 
 | Module | Interface | Behind it |
 |---|---|---|
@@ -158,18 +127,15 @@ node cli.ts --help # run without npm link
 
 **Commits** follow the commit convention: gitmoji plus Conventional Commits, one line in English, no co-author trailer.
 
-**The brand and the README's captures:**
+**The brand:**
 
 - `assets/dotagents.svg` is the symbol, the face `..` on a `#171717` square.
-- `assets/readme/` holds the README's diagrams, each one an Excalidraw scene (`<name>.excalidraw`, the source) exported as a light and a dark PNG. Edit the scene in Excalidraw, or through its MCP server, then export it again: `npx -y mcp-excalidraw-server@2.2.1 render assets/readme/<name>.excalidraw --no-background --scale 2 --out assets/readme/<name>-light.png`, and the same with `--dark` for `<name>-dark.png`.
 - `assets/dotagents-core-lockup-light.svg` and `-dark.svg` are the symbol with "dotagents-core" in Geist Mono 600 (the script also writes the dotagents-config lockup, which goes to that repository), the text as outlines, since GitHub shows SVGs through `<img>`, which loads no web fonts. To make them again, download the font and run `scripts/lockup.py` with fontTools:
 
   ```bash
   curl -sA "Mozilla/4.0" "https://fonts.googleapis.com/css2?family=Geist+Mono:wght@600" | grep -o 'https://[^)]*' | head -1 | xargs curl -so /tmp/geistmono600.ttf
   uvx --from fonttools python -I scripts/lockup.py /tmp/geistmono600.ttf assets
   ```
-
-- `docs/media/` holds the captures at the top of the README, drawn by `npm run media` (`scripts/media.ts`) from the same lines `usage` prints, for sample profiles at a fixed moment. `test/media.test.ts` fails when they no longer match the views: run `npm run media` after changing the views or the theme.
 
 **Changing a profile icon:** edit `config/assets/claude-<name>.svg`, then rebuild the `.ico` (16 to 256 px) and run `dotagents install` on Windows:
 
