@@ -13,7 +13,7 @@ cd app-workspace
 
 ```bash
 cd ~/projects/app
-dotagents init            # answers yes to moving it into ../app-workspace/
+dotagents init # answers yes to moving it into ../app-workspace/
 cd ../app-workspace
 ```
 
@@ -43,17 +43,18 @@ dotagents update
 ```bash
 # edit <config>/skills/<name>/  → already live in every workspace on this machine
 git commit -am "✨ feat(<name>): ..." && git push
-dotagents update          # on the other machine
+dotagents update # on the other machine
 ```
 
 ## New machine
 
 ```bash
-git clone git@github.com:<you>/dotagents-core.git dotagents/dotagents-core
+git clone git@github.com:<you>/dotagents-config.git dotagents/dotagents-config
+git clone https://github.com/dotagents-org/dotagents-core.git dotagents/dotagents-core
 cd dotagents/dotagents-core && npm install && npm link && dotagents install
 # for each workspace copied or cloned to this machine (links don't travel with the files):
 dotagents init <workspace>
-cd <workspace> && npx skills install   # third-party skills, from the lock
+cd <workspace> && npx skills install # third-party skills, from the lock
 ```
 
 ## Everything up to date

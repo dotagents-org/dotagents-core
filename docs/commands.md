@@ -42,7 +42,7 @@ The account signed in in `~/.claude` (and in `~/.codex`, or `$CODEX_HOME` when s
 When an earlier version left several profiles on one folder, the default profile keeps the agent's own and each other gets its own. The logins earlier versions kept in a vault (`<state>/vault/`) also move to the folders: each is written in its folder and checked before the one in the agent's folder is replaced, and leaves the vault last, so an interrupted run is finished by the next one. The account that was in use stays the current one. A login in the agent's folder of an account no profile has is kept in `<state>/vault/unknown-<time>/login.json`. Run it on both sides. Until then `switch`, `login`, `usage` and `start` stop and say so, and an older dotagents refuses the new `profiles.json` instead of misreading it.
 
 ```bash
-dotagents install --dry-run    # show what would change
+dotagents install --dry-run # show what would change
 dotagents install
 ```
 
@@ -53,9 +53,9 @@ Run it again after editing the global instructions or `claude/settings.json`. Cl
 ## dotagents update
 
 ```bash
-dotagents update               # git pull --ff-only in the clone, then install
-dotagents update --all         # also refresh every tracked workspace
-dotagents update --no-pull     # skip the pull and only reapply
+dotagents update # git pull --ff-only in the clone, then install
+dotagents update --all # also refresh every tracked workspace
+dotagents update --no-pull # skip the pull and only reapply
 ```
 
 - When the pull changes `package-lock.json`, it runs `npm install` before going on, so the next run can start. When it changes the command's entry file (`bin` in `package.json`), it runs `npm link` too, so `dotagents` keeps working. When it changes the version, it says so (`version <old> → <new>`) and points to [`CHANGELOG.md`](../CHANGELOG.md), which lists what changed and what to do.
@@ -68,8 +68,8 @@ dotagents update --no-pull     # skip the pull and only reapply
 ## dotagents settings pull
 
 ```bash
-dotagents settings pull                  # the one profile whose settings changed
-dotagents settings pull --from personal  # when several changed in different ways
+dotagents settings pull # the one profile whose settings changed
+dotagents settings pull --from personal # when several changed in different ways
 ```
 
 On every system `/config` writes to the local copy of `config/claude/settings.json`. `install` updates a copy that fell behind the repository and preserves local edits. `settings pull` brings those edits back into the configuration repository, excluding machine-specific keys such as `model` and `effortLevel`. Use `--from` to select an older profile's copy when several differ.
@@ -85,7 +85,7 @@ Checks that dotagents can work on this machine and says what to do, in plain wor
 ## dotagents logs
 
 ```bash
-dotagents logs                # both sides of the machine
+dotagents logs # both sides of the machine
 dotagents logs --side windows # only one side: wsl or windows
 ```
 
@@ -247,12 +247,12 @@ The dollar is the API's price, a unit to compare with: a subscription isn't char
 ## dotagents start
 
 ```bash
-dotagents start              # on 127.0.0.1:7337, or the next free port
-dotagents start --port 0     # any free port
-dotagents start --dry-run    # preview without starting the API or writing state
+dotagents start # on 127.0.0.1:7337, or the next free port
+dotagents start --port 0 # any free port
+dotagents start --dry-run # preview without starting the API or writing state
 ```
 
-Starts the accounts' local API, which the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) reads to show every account (its accounts tab and the status bar) and to switch; the sidebar starts one in the background when none answers. It serves no pages: only `/api/usage` (the same data as `usage --json`, with what follows), `/api/events`, which sends it again whenever it changes, `/api/sessions` (the sessions of a folder or of every project, as `sessions --json` lists them) and the actions below. While it runs, it asks Anthropic and OpenAI for each profile's usage every minute, as `usage --refresh` does, and prints a failure when it changes. It listens only on `127.0.0.1`, answers only requests addressed to itself (so a web page elsewhere can't reach it) and nothing without the token it leaves in `start.json`. Ctrl+C stops it.
+Starts the accounts' local API, which the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar) reads to show every account (its accounts panel and the status bar) and to switch; the sidebar starts one in the background when none answers. It serves no pages: only `/api/usage` (the same data as `usage --json`, with what follows), `/api/events`, which sends it again whenever it changes, `/api/sessions` (the sessions of a folder or of every project, as `sessions --json` lists them) and the actions below. While it runs, it asks Anthropic and OpenAI for each profile's usage every minute, as `usage --refresh` does, and prints a failure when it changes. It listens only on `127.0.0.1`, answers only requests addressed to itself (so a web page elsewhere can't reach it) and nothing without the token it leaves in `start.json`. Ctrl+C stops it.
 
 Started by hand it lives as long as its terminal. To run it on its own, the way the sidebar starts it: on Linux and macOS, `nohup dotagents start >/dev/null 2>&1 &`; on Windows, `Start-Process -WindowStyle Hidden -FilePath dotagents.cmd -ArgumentList start` in PowerShell, so no console window holds it.
 
@@ -260,7 +260,7 @@ The other side of the machine is read only while it runs: on Windows, the server
 
 See the [API contract](start-api.md) for `sides`, `slots`, `current` and the full profile fields. The `desktop` action opens the profile's launcher on Windows for both providers.
 
-Five writes: three for the accounts tab, two on a session. `POST /api/sessions/archive` writes what the `archive` skill writes into `<folder>/.artifacts/sessions/`, and `POST /api/sessions/delete` deletes as `sessions rm --yes` does and refuses a running session (`"confirmed": true`, once a person said yes, also takes one that only may still be open); archive takes `{ "id", "agent", "side"?, "under" }` (`under`: the workspace folder, absolute), delete `{ "id", "agent", "side"?, "confirmed"? }`, and both run in a process of their own, since they ask the other side. Each takes a JSON body (`{ "profile": "<name>" }` for the first two of the table), with the token in the `x-dotagents-token` header (never in the address); a GET there answers 405, an unknown profile 404. The table lists the first three:
+Five writes: three for the accounts panel, two on a session. `POST /api/sessions/archive` writes what the `archive` skill writes into `<folder>/.artifacts/sessions/`, and `POST /api/sessions/delete` deletes as `sessions rm --yes` does and refuses a running session (`"confirmed": true`, once a person said yes, also takes one that only may still be open); archive takes `{ "id", "agent", "side"?, "under" }` (`under`: the workspace folder, absolute), delete `{ "id", "agent", "side"?, "confirmed"? }`, and both run in a process of their own, since they ask the other side. Each takes a JSON body (`{ "profile": "<name>" }` for the first two of the table), with the token in the `x-dotagents-token` header (never in the address); a GET there answers 405, an unknown profile 404. The table lists the first three:
 
 | Action | Does |
 |---|---|
@@ -276,12 +276,12 @@ Every answer of the API and every event carries `"apiVersion": 3`, the format of
 
 ### In VS Code
 
-The accounts in VS Code are part of the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar): its first tab is every account (usage, state, the switch on both sides, the Desktop app), and the status bar shows the current account as the statusLine does. It reads this API, on the side of the window (in WSL for a WSL window). Earlier this came from a separate extension, `dotagents-accounts`, and `start` also served the panel as a page in the browser; both are gone.
+The accounts in VS Code are part of the [dotagents sidebar](https://github.com/dotagents-org/dotagents-sidebar): Accounts, at the foot of the session list, opens a panel with each account's plan and usage, and the status bar shows the usage of the account in use. It reads this API, on the side of the window (in WSL for a WSL window). Earlier this came from a separate extension, `dotagents-accounts`, and `start` also served the panel as a page in the browser; both are gone.
 
 ## dotagents host
 
 ```bash
-dotagents host           # what the sidebar runs; not meant to be typed
+dotagents host # what the sidebar runs; not meant to be typed
 dotagents host --dry-run # says where it would listen
 ```
 
@@ -302,8 +302,8 @@ dotagents new [git-url] [folder] [--skills a,b] [--yes] [--dry-run]
 Creates a workspace around a repository, in the [recommended layout](workspaces.md#recommended-layout-the-workspace-wraps-the-repositories):
 
 ```bash
-dotagents new git@github.com:me/app.git                 # app-workspace/app/
-dotagents new git@github.com:me/api.git app-workspace   # adds api/ to the same workspace
+dotagents new git@github.com:me/app.git # app-workspace/app/
+dotagents new git@github.com:me/api.git app-workspace # adds api/ to the same workspace
 ```
 
 1. Creates the workspace folder: pass it as `[folder]`, or answer the question in a terminal. Without one, it is `<name>-workspace/`, with `<name>` taken from the URL. A new folder gets `-workspace` at the end when its name lacks it (`acme` becomes `acme-workspace/`); an existing one keeps its name, so a repository can join a workspace named otherwise.
@@ -316,8 +316,8 @@ It refuses to clone over an existing folder, and refuses to use a folder that is
 Without a repository, it starts an empty workspace, for a project that has no repository yet:
 
 ```bash
-dotagents new thesis   # thesis-workspace/, with the standards and no repository inside
-dotagents new          # in a terminal, asks for the folder name
+dotagents new thesis # thesis-workspace/, with the standards and no repository inside
+dotagents new # in a terminal, asks for the folder name
 ```
 
 It creates the folder, with `-workspace` at the end as above, and runs `init` on it, with the same questions and options. The folder must not exist yet; for one that does, run `init`. An argument counts as the repository when it looks like one: a URL (`https://…`, `git@host:…`), a path ending in `.git`, or a local repository (not a workspace's own); anything else is the folder.

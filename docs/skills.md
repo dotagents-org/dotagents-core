@@ -46,19 +46,15 @@ To write a skill of your own that calls another, use one of the two forms.
 
 A third-party skill that isn't in the catalog can still be installed by hand with `npx skills add <source>`. Always run it from the workspace root; from inside `.agents/` it creates `.agents/.agents/`.
 
-## Own skills
+## Skills that come with dotagents
 
 | Skill | What it does |
 |---|---|
-| [clean-artifacts](../skills/clean-artifacts/SKILL.md) | Cleans up the documentation folder: merges overlapping documents, deletes stale ones and proposes a structure that fits the workspace. |
-| [llm-wiki](../skills/llm-wiki/SKILL.md) | Maintains a Markdown wiki fed by sources (`raw/` → `wiki/`), with ingest, query and lint. |
-| [map-source-files](../skills/map-source-files/SKILL.md) | Builds a File / Location / Responsibility table of a repository's source files. |
 | [move-sessions](../skills/move-sessions/SKILL.md) | Makes past Claude Code conversations follow a project folder that moved, so Claude Code lists them again from the new folder. |
-| [obsidian-docs](../skills/obsidian-docs/SKILL.md) | Answers questions about Obsidian from the official help, the plugin and theme directory, and the forum. |
-| [archive](../skills/archive/SKILL.md) | Writes the transcript of a Claude Code session to `.artifacts/sessions/`. |
-| [to-cards](../skills/to-cards/SKILL.md) | Turns loose text (a message, an email, meeting notes) into task cards. |
+| [archive](../skills/archive/SKILL.md) | Writes the transcript of a Claude Code or Codex session to `.artifacts/sessions/`. |
+| [orchestrate](../skills/orchestrate/SKILL.md) | Hands a task to another Claude Code or Codex agent with `dotagents agent`, and brings its answer back. |
 
-`dotagents skills` lists them with the registered third-party ones.
+`dotagents skills` lists them with yours and the registered third-party ones.
 
 ## Writing a skill
 

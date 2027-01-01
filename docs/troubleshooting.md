@@ -33,7 +33,8 @@ git rm -r --cached AGENTS.md .claude
 ## Limits
 
 - **Windows links.** File symlinks need administrator rights or Developer Mode, so files are copied and folders become junctions. Junctions store absolute paths: after moving the clone or a workspace, run the commands again.
-- **Settings changed inside the apps.** On Windows the settings are copies, so a setting changed in Claude Code makes the profile's file differ from the repository's. `install` keeps that copy and says so, and `profile list` warns; `dotagents settings pull` brings the change into the repository (commit it, then `install` takes it to the other profiles). On Linux and macOS the apps write through the link, so the change shows up in `git diff`.
-- **Run the agents from the workspace root.** Inside one of the repositories, Claude Code looks for skills and `AGENTS.md` only up to that repository's root, and don't see the workspace's `.agents/`.
+- **Settings changed inside the apps.** The settings are copies, so a setting changed in Claude Code makes the profile's file differ from the repository's. `install` keeps that copy and says so, and `profile list` warns; `dotagents settings pull` brings the change into the repository (commit it, then `install` takes it to the other profiles).
+- **macOS accounts.** Claude Code keeps its login in the Keychain there, which dotagents doesn't read, so Claude's account and usage don't work.
+- **Run the agents from the workspace root.** Inside one of the repositories, Claude Code looks for skills and `AGENTS.md` only up to that repository's root, and doesn't see the workspace's `.agents/`.
 - **`npx skills install`** is how the skills CLI restores from the lock since 1.11; 1.7 to 1.10 named it `experimental_install`, which 1.11 still accepts as `install` but without `-y`.
 - **Hooks, subagents and MCP servers** are described by the `.agents/` standard, but dotagents doesn't generate them. A project's MCP servers go in its `.mcp.json`.
