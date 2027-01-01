@@ -2,8 +2,7 @@
 // ~/.dotagents/ (or $DOTAGENTS_STATE_DIR):
 // - workspaces.json: the workspaces tracked since `dotagents init` (until `dotagents untrack`),
 //   so `dotagents update --all` can reach all of them;
-// - profiles.json: the profiles of this machine, each with its config folder (accounts.json in
-//   earlier versions, read and moved by the first write);
+// - profiles.json: the profiles of this machine, each with its config folder;
 // - current.json: the profile of each provider new sessions open in;
 // - machine.json: what install found about this machine: the other side (Windows from WSL, WSL
 //   from Windows), whose caches the usage reads too;
@@ -24,7 +23,7 @@ import { state } from "../state.ts";
 // as it has the state, until install moves it.
 const homeState = (home: string) => path.join(home, ".dotagents");
 const earlierState = (home: string, config = path.join(home, ".config")) => path.join(config, "dotagents");
-const MARKERS = ["workspaces.json", "accounts.json", "profiles.json"];
+const MARKERS = ["workspaces.json", "profiles.json"];
 const inUse = (dir: string) => MARKERS.some((name) => fs.existsSync(path.join(dir, name)));
 const stateOf = (home: string, config?: string) => (inUse(earlierState(home, config)) ? earlierState(home, config) : homeState(home));
 
@@ -121,15 +120,10 @@ const isProfile = (v: unknown): v is Profile => {
   return typeof v === "object" && v !== null && typeof a.name === "string" && typeof a.configDir === "string" && typeof a.color === "string" && (a.default === undefined || typeof a.default === "boolean") && (a.provider === undefined || a.provider === "claude" || a.provider === "chatgpt");
 };
 
-// Earlier versions called the profiles "accounts", in accounts.json.
-const legacyProfilesFile = () => path.join(stateDir(), "accounts.json");
-
 export function loadProfiles(): Profile[] {
-  let file = profilesFile();
-  let key = "profiles";
-  if (!fs.existsSync(file) && fs.existsSync(legacyProfilesFile())) [file, key] = [legacyProfilesFile(), "accounts"];
+  const file = profilesFile();
   const data = readStateFile(file, PROFILES.version);
-  const list = data?.[key] ?? [];
+  const list = data?.profiles ?? [];
   if (!Array.isArray(list) || !list.every(isProfile)) throw new Error(`${file} has an invalid profile list; fix it or delete it`);
   return list;
 }
@@ -137,18 +131,7 @@ export function loadProfiles(): Profile[] {
 // The Claude profiles: what every part that reads Claude Code's files and logins works on.
 export const claudeProfiles = () => loadProfiles().filter((p) => providerOf(p) === "claude");
 
-// Writes the profiles, and drops the accounts.json they may have come from.
-function writeProfiles(profiles: Profile[]) {
-  writeStateFile(profilesFile(), PROFILES.version, { profiles });
-  if (!state.dryRun) fs.rmSync(legacyProfilesFile(), { force: true });
-}
-
-// Moves accounts.json to profiles.json; true when there was one to move (or would be, in a dry run).
-export function migrateLegacyProfiles() {
-  if (fs.existsSync(profilesFile()) || !fs.existsSync(legacyProfilesFile())) return false;
-  writeProfiles(loadProfiles());
-  return true;
-}
+const writeProfiles = (profiles: Profile[]) => writeStateFile(profilesFile(), PROFILES.version, { profiles });
 
 // A profile is its provider and its name: a Claude and a ChatGPT profile may share a name (one
 // person's account at each company), two of one provider may not.

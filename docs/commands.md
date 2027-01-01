@@ -115,7 +115,7 @@ What isn't of the account is shared by link with the agent's own folder (a junct
 
 On Windows the files among these are copied once, when the folder is made, since a link to a file needs the developer mode; the folders are always shared. A new Claude folder starts with the user's MCP servers and the first-run screens already seen; Claude Code asks for trust in each project once per account. A folder that already had its own `projects` is left alone, and `profile list` says it isn't shared.
 
-Earlier versions called profiles accounts (`dotagents account add`, `accounts.json`); `install` moves `accounts.json` to `profiles.json`. For a Claude profile, `profile add`:
+For a Claude profile, `profile add`:
 
 - makes its folder and applies the configuration of `install` to it;
 - records the profile in `profiles.json`, next to `workspaces.json` (its format is [The profiles file](profiles-file.md));

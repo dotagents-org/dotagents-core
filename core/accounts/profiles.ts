@@ -8,8 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { defaultConfigDir } from "../claude-code.ts";
 import { isWindows, lstat, removeGenerated, samePath } from "../common.ts";
-import { type Shortcuts, applyDesktop, powershellShortcuts, removeDesktop, removeTray, verifyDesktop } from "../machine/desktop.ts";
-import { PALETTE, claudeProfiles, type Profile, type ProviderId, findProfile, loadProfiles, migrateLegacyProfiles, moveState, profileArg, profilesFile, providerOf, removeProfile, saveProfile } from "../machine/machine-state.ts";
+import { type Shortcuts, applyDesktop, powershellShortcuts, removeDesktop, verifyDesktop } from "../machine/desktop.ts";
+import { PALETTE, claudeProfiles, type Profile, type ProviderId, findProfile, loadProfiles, moveState, profileArg, profilesFile, providerOf, removeProfile, saveProfile } from "../machine/machine-state.ts";
 import { checkItem, checkWarn, displayPath, report, section } from "../output/output.ts";
 import { state } from "../state.ts";
 import { type BaseAlias, defaultBaseAlias } from "./base-alias.ts";
@@ -108,10 +108,6 @@ export async function installProfiles(repo: string, { desktop = desktopDefault()
     section("dotagents' folder");
     report(state.dryRun ? "would update" : "updated", moved.to, `moved from ${displayPath(moved.from)}`);
   }
-  if (migrateLegacyProfiles()) {
-    section("Profiles");
-    report(state.dryRun ? "would update" : "updated", profilesFile(), "moved from accounts.json, its earlier name");
-  }
   for (const provider of providers()) {
     provider.beforeMove?.();
     moveFolders(provider, record);
@@ -125,8 +121,6 @@ export async function installProfiles(repo: string, { desktop = desktopDefault()
     for (const { profile } of assigned) applyProfile(repo, profile, desktop);
     syncCurrent(provider);
   }
-  // Windows: the dropped tray panel's launcher goes.
-  if (desktop) removeTray();
 }
 
 // What to do for a profile with no login.

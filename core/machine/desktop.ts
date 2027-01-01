@@ -201,16 +201,6 @@ export function applyDesktop(
   ensureShortcut(shortcutFile(profile.name, app), shortcutFor(repo, profile.name, launcherDir, app), shortcuts);
 }
 
-// The tray panel was dropped for the panel in the sidebar. Its launcher in the
-// Startup folder, which install wrote, goes; a file there that isn't dotagents' stays.
-export const trayStartupFile = () => path.join(appData(), "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "dotagents-tray.vbs");
-
-export function removeTray() {
-  if (!lstat(trayStartupFile())) return;
-  section("Tray panel");
-  removeGenerated(trayStartupFile());
-}
-
 // Removes the launcher and the shortcut; the data folder, with the sign-in, stays.
 export function removeDesktop(name: string, { launcherDir, shortcuts = powershellShortcuts, app = CLAUDE_DESKTOP }: { launcherDir: string; shortcuts?: Shortcuts; app?: DesktopApp }) {
   const lnk = shortcutFile(name, app);

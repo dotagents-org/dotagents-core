@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { claudeProfiles, forgetServer, peerPath, liveServer, loadProfiles, providerOf, loadWorkspaces, migrateLegacyProfiles, profilesFile, readServer, recordServer, registerWorkspace, removeProfile, saveProfile, serverFile, untrackWorkspace, workspacesFile } from "../../core/machine/machine-state.ts";
+import { claudeProfiles, forgetServer, peerPath, liveServer, loadProfiles, providerOf, loadWorkspaces, profilesFile, readServer, recordServer, registerWorkspace, removeProfile, saveProfile, serverFile, untrackWorkspace, workspacesFile } from "../../core/machine/machine-state.ts";
 import { state } from "../../core/state.ts";
 import { startServer } from "../../surfaces/web/server.ts";
 import { quiet } from "../helpers.ts";
@@ -87,31 +87,6 @@ test("profiles are added once, one of them the default, and removed", (t) => {
   assert.deepEqual(loadProfiles().map((a) => a.name), ["personal"]);
 });
 
-test("the accounts.json of earlier versions is read as the profiles, and moved on the first write", (t) => {
-  const dir = tempStateDir(t);
-  quiet();
-  const legacy = path.join(dir, "accounts.json");
-  fs.writeFileSync(legacy, JSON.stringify({ version: 1, accounts: [{ name: "work", configDir: "/home/me/.claude", color: "#D77655", default: true }] }));
-  assert.deepEqual(loadProfiles().map((p) => p.name), ["work"]);
-  state.dryRun = true;
-  t.after(() => (state.dryRun = false));
-  assert.equal(migrateLegacyProfiles(), true);
-  assert.ok(fs.existsSync(legacy), "a dry run leaves the old file");
-  assert.ok(!fs.existsSync(profilesFile()));
-  state.dryRun = false;
-  assert.equal(migrateLegacyProfiles(), true);
-  assert.ok(!fs.existsSync(legacy));
-  assert.deepEqual(JSON.parse(fs.readFileSync(profilesFile(), "utf8")).profiles.map((p: { name: string }) => p.name), ["work"]);
-  assert.equal(migrateLegacyProfiles(), false, "a second run has nothing to move");
-  // A write also moves it.
-  fs.writeFileSync(legacy, JSON.stringify({ version: 1, accounts: [{ name: "old", configDir: "/x", color: "#000000" }] }));
-  fs.rmSync(profilesFile());
-  saveProfile({ name: "personal", configDir: "/home/me/.claude-personal", color: "#376B80" });
-  assert.ok(!fs.existsSync(legacy));
-  assert.deepEqual(loadProfiles().map((p) => p.name), ["old", "personal"]);
-});
-
-// The contract in docs/profiles-file.md: what is written, and what another tool's file must be.
 test("the profiles file is written and read in the documented format", (t) => {
   const dir = tempStateDir(t);
   quiet();

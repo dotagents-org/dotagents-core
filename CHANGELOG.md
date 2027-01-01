@@ -140,4 +140,5 @@ What changed for someone who updates a clone. The format follows [Keep a Changel
 
 ### Removed
 
+- **What moved machines from the earliest builds.** `install` no longer turns `accounts.json` into `profiles.json` nor takes the tray panel's launcher away, and `dotagents account` is an unknown command.
 - **Other agents' files in the exclude list:** `init` no longer lists `opencode.json`, `.codex/`, `.opencode/`, `.copilot/`, `.cursor/` and `.gemini/` in a repository's `.git/info/exclude`; dotagents is for Anthropic's products only. Run `dotagents update --all` to rewrite the block in the workspaces that have one.
