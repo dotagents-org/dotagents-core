@@ -154,7 +154,7 @@ Where each login is and everything that goes over the network is in [Security](d
 | Machine | `install`, `update`, `settings pull`, `doctor`, `logs` | Applying the configuration, keeping it current and finding what is wrong |
 | Workspaces | `new`, `init`, `check`, `workspaces`, `untrack` | Creating a workspace, applying the standards, verifying them and the list of the ones on this machine |
 | Skills | `skills`, `skills add`, `skills remove` | Your skills and the third-party catalog |
-| Sessions | `sessions`, `sessions rm` | Listing and deleting past conversations |
+| Sessions | `sessions`, `sessions rm`, `sessions rename` | Listing and deleting past conversations, and naming an open one |
 | Agents | `agent start`, `wait`, `send`, `stop`, `list` | Handing tasks to another agent |
 | Accounts | `usage`, `login`, `switch`, `run`, `profile add`, `profile list`, `profile remove` | Usage, sign-in and the optional extra accounts |
 | Services | `start`, `host` | The local API and the terminals, which the sidebar starts by itself |

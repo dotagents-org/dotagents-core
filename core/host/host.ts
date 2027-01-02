@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { type ScreenBuffer, promptEmpty, promptHolds } from "./prompt.ts";
 
 export const GRACE = 60 * 1000;
 export const IDLE = 60 * 60 * 1000; // how long an idle agent is kept once its owner has no client
@@ -35,11 +36,16 @@ const size = (cols: unknown, rows: unknown) => [cols, rows].every((n) => Number.
 export const PROTOCOL = 2;
 
 // What this host can do beyond the protocol's messages, so a client can ask before relying on it.
-export const CAPABILITIES = ["owners", "snapshot-scrollback", "children"];
+export const CAPABILITIES = ["owners", "snapshot-scrollback", "children", "rename"];
 
 // What the host says of a session an agent opened (dotagents agent): the session that asked for it, what
 // runs there and in which folder, how its task is going and, once known, the agent's own id for the conversation.
 export type Child = { parent: string; agent: string; state: "working" | "done" | "error"; cwd?: string; conversation?: string };
+
+// How a rename went: the agent took the command; its prompt wasn't empty, so nothing was typed; the command
+// was typed but never showed whole, and may still be there; the agent ended; no session is in that conversation.
+export type RenameResult = "renamed" | "busy" | "unsent" | "ended" | "missing";
+const TYPED_MS = 2000; // for the prompt to show the command
 
 const isText = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 256;
 const asChild = (v: any): Child | undefined => {
@@ -64,12 +70,15 @@ type Screen = {
   resize(cols: number, rows: number): void;
   dispose(): void;
   loadAddon(addon: unknown): void;
+  buffer: { active: ScreenBuffer };
+  modes: { bracketedPasteMode: boolean };
   parser: { registerOscHandler(ident: number, handler: (data: string) => boolean): unknown };
 };
 // proc is the running agent's terminal; ended, the terminal of one that exited, still killed when its
 // session closes: on Windows ConPTY holds on to it until then. state is what the agent last said it is
-// doing, and since when; undefined when it never did (a shell).
-type Session = { owner: string; id: string; child?: Child; proc: PtyProcess | undefined; ended?: PtyProcess; screen: Screen; serializer: { serialize(options?: { scrollback?: number }): string }; exitCode: number | null; state?: { name: string; since: number } };
+// doing, and since when; undefined when it never did (a shell). told is the file where the agent's hook says
+// which conversation it is in (DOTAGENTS_SESSION_FILE, from the sidebar).
+type Session = { owner: string; id: string; child?: Child; proc: PtyProcess | undefined; ended?: PtyProcess; screen: Screen; serializer: { serialize(options?: { scrollback?: number }): string }; exitCode: number | null; told?: string; renaming?: boolean; state?: { name: string; since: number } };
 export type Message = { type: string; [key: string]: any };
 export type Channel = { send(msg: object): void; close(): void; destroy(): void };
 // owner is set by the greeting; until then the client can do nothing else. While snapshots are being
@@ -294,7 +303,7 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
     const screen: Screen = new Terminal({ cols: msg.cols, rows: msg.rows, scrollback: msg.scrollback, allowProposedApi: true });
     const serializer = new SerializeAddon();
     screen.loadAddon(serializer);
-    const session: Session = { owner, id: msg.id, child, proc: undefined, screen, serializer, exitCode: null };
+    const session: Session = { owner, id: msg.id, child, proc: undefined, screen, serializer, exitCode: null, told: msg.env?.DOTAGENTS_SESSION_FILE };
     sessions.set(key(owner, msg.id), session);
     if (child) broadcast(owner, { type: "child", id: msg.id, child, opened: true }); // before its first output
     screen.parser.registerOscHandler(STATUS, (data) => {
@@ -327,6 +336,46 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
       session.exitCode = exitCode;
       attempt("exit", () => broadcast(owner, { type: "exit", id: msg.id, exitCode }));
     });
+  }
+
+  // The conversation the session's agent is in, as its hook told last, or as known of a child
+  function conversationOf(session: Session): string | undefined {
+    try {
+      if (session.told) return JSON.parse(fs.readFileSync(session.told, "utf8")).session_id;
+    } catch {
+      // it told nothing yet
+    }
+    return session.child?.conversation;
+  }
+
+  // Names a conversation in the agent itself, with the /rename both have, also in the middle of a turn. The
+  // command is pasted, which a question that opens meanwhile ignores, and Enter goes only once the prompt
+  // shows it whole.
+  async function rename(owner: string, conversation: string, name: string): Promise<RenameResult> {
+    const own = [...sessions.values()].filter((s) => s.owner === owner && conversationOf(s) === conversation);
+    const session = own.find((s) => s.proc) ?? own[0];
+    if (!session) return "missing";
+    const { proc, screen } = session;
+    if (!proc) return "ended";
+    if (session.renaming) return "busy";
+    session.renaming = true;
+    try {
+      await new Promise<void>((resolve) => screen.write("", resolve)); // what was printed, drawn
+      if (session.proc !== proc) return "ended";
+      if (!screen.modes.bracketedPasteMode || !promptEmpty(screen.buffer.active)) return "busy";
+      const command = `/rename ${name}`;
+      proc.write(`\x1b[200~${command}\x1b[201~`);
+      for (const deadline = Date.now() + TYPED_MS; Date.now() < deadline; ) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        if (session.proc !== proc) return "ended";
+        if (!promptHolds(screen.buffer.active, command)) continue;
+        proc.write("\r");
+        return "renamed";
+      }
+      return "unsent";
+    } finally {
+      session.renaming = false;
+    }
   }
 
   // The owner's screens as they are now, each with at most `scrollback` lines above it when asked. The
@@ -382,7 +431,16 @@ export async function createHost({ pty, socketPath, version = "0.0.0", grace = G
   function handle(client: Client, msg: Message) {
     if (msg.type === "hello") return hello(client, msg);
     const owner = client.owner;
-    if (!owner || typeof msg.id !== "string" && msg.type !== "snapshot") return; // nothing before the greeting
+    if (!owner) return; // nothing before the greeting
+    if (msg.type === "rename") {
+      const name = typeof msg.name === "string" ? msg.name.replace(/[\s\p{Cc}]+/gu, " ").trim() : ""; // one line, and nothing that ends the paste
+      if (!isText(msg.conversation) || !isText(name)) return;
+      rename(owner, msg.conversation, name)
+        .then((result) => deliver(client, { type: "renamed", conversation: msg.conversation, name, result }))
+        .catch((err) => log("error", "rename", err));
+      return;
+    }
+    if (typeof msg.id !== "string" && msg.type !== "snapshot") return;
     const session = sessions.get(key(owner, msg.id));
     switch (msg.type) {
       case "create":

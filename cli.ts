@@ -15,7 +15,7 @@ import { init } from "./surfaces/cli/workspace/init.ts";
 import { install } from "./surfaces/cli/machine/install.ts";
 import { newWorkspace } from "./surfaces/cli/workspace/new.ts";
 import type { CliArgs, Command } from "./surfaces/cli/shared.ts";
-import { sessions, sessionsRm } from "./surfaces/cli/workspace/sessions.ts";
+import { sessions, sessionsRename, sessionsRm } from "./surfaces/cli/workspace/sessions.ts";
 import { settingsPull } from "./surfaces/cli/machine/settings.ts";
 import { run } from "./surfaces/cli/accounts/run.ts";
 import { switchCommand } from "./surfaces/cli/accounts/switch.ts";
@@ -92,7 +92,7 @@ const start: Command = {
 };
 
 // In the order the help lists them.
-const COMMANDS: Command[] = [install, update, settingsPull, logs, doctor, profileAdd, profileList, profileRemove, switchCommand, run, login, usage, start, host, newWorkspace, init, check, workspaces, untrack, sessions, sessionsRm, agentStart, agentWait, agentSend, agentStop, agentList, skills, skillsAdd, skillsRemove];
+const COMMANDS: Command[] = [install, update, settingsPull, logs, doctor, profileAdd, profileList, profileRemove, switchCommand, run, login, usage, start, host, newWorkspace, init, check, workspaces, untrack, sessions, sessionsRename, sessionsRm, agentStart, agentWait, agentSend, agentStop, agentList, skills, skillsAdd, skillsRemove];
 
 function help() {
   const cmd = ({ name, usage, summary, more = [] }: Command) => {

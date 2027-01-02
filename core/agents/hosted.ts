@@ -6,13 +6,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isWindows } from "../common.ts";
-import { type Channel, type Child, type Message, PROTOCOL, connect, endpointFile } from "../host/host.ts";
-import { stateDir } from "../machine/machine-state.ts";
+import type { Child } from "../host/host.ts";
+import { HELLO_MS, reach } from "../host/reach.ts";
 import { startedRollout } from "../sessions/codex-sessions.ts";
 import type { Agent } from "./agents.ts";
 import type { AgentId, Outcome } from "./clis.ts";
 
-const HELLO_MS = 3000;
 const POLL_MS = 250;
 const PASTE_MS = 500; // for the agent to take a pasted message before Enter sends it
 // The first task goes on the command line, which holds this much; a longer one runs with no terminal
@@ -185,32 +184,6 @@ const SCREENED: Record<AgentId, Screened> = {
   },
 };
 
-// The host the agent's sidebar uses, greeted: undefined when none answers, or it knows no children.
-async function reach({ owner }: { owner: string }, onMessage: (msg: Message) => void, onLost: () => void): Promise<Channel | undefined> {
-  let socket: unknown;
-  try {
-    socket = JSON.parse(fs.readFileSync(endpointFile(stateDir()), "utf8")).socket;
-  } catch {
-    return undefined;
-  }
-  if (typeof socket !== "string") return undefined;
-  let greeted: (msg?: Message) => void = () => {};
-  const answer = new Promise<Message | undefined>((resolve) => (greeted = resolve));
-  const timer = setTimeout(greeted, HELLO_MS);
-  try {
-    const link = await connect(socket, (msg) => (msg.type === "hello" || msg.type === "refused" ? greeted(msg) : onMessage(msg)), () => (greeted(), onLost()));
-    link.send({ type: "hello", protocol: PROTOCOL, owner, watch: true });
-    const hello = await answer;
-    if (hello?.type === "hello" && hello.capabilities?.includes("children")) return link;
-    link.destroy();
-  } catch {
-    // a file left by a host that is gone
-  } finally {
-    clearTimeout(timer);
-  }
-  return undefined;
-}
-
 // The command's own file: a .exe on Windows, where a .cmd would read the task again as a command line.
 function onPath(command: string) {
   const name = isWindows ? `${command}.exe` : command;
@@ -242,7 +215,8 @@ export async function hostedTurn(turn: Turn, told: (conversation: string) => voi
   let drawn = false;
   let snapshot: (sessions: Record<string, any>) => void = () => {};
   const link = await reach(
-    agent.host,
+    agent.host.owner,
+    "children",
     (msg) => {
       if (msg.type === "snapshot") snapshot(msg.sessions);
       if (msg.id !== id) return;
@@ -312,7 +286,7 @@ export async function closeHosted(agent: Agent) {
   if (!agent.host) return false;
   const id = sessionId(agent);
   let answer: (there: boolean) => void = () => {};
-  const link = await reach(agent.host, (msg) => (msg.type === "snapshot" ? answer(Boolean(msg.sessions[id]?.child)) : msg.type === "stopped" && answer(true)), () => answer(false));
+  const link = await reach(agent.host.owner, "children", (msg) => (msg.type === "snapshot" ? answer(Boolean(msg.sessions[id]?.child)) : msg.type === "stopped" && answer(true)), () => answer(false));
   if (!link) return false;
   const asked = (msg: object) =>
     new Promise<boolean>((resolve) => {

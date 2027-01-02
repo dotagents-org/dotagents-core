@@ -26,7 +26,7 @@ The first thing a client sends. Until it is answered, the host ignores everythin
 
 | Client sends | Host answers |
 |---|---|
-| `{ "type": "hello", "protocol": 2, "owner": "<id>" }` | `{ "type": "hello", "protocol": 2, "version": "<dotagents>", "capabilities": ["owners", "snapshot-scrollback", "children"] }` |
+| `{ "type": "hello", "protocol": 2, "owner": "<id>" }` | `{ "type": "hello", "protocol": 2, "version": "<dotagents>", "capabilities": ["owners", "snapshot-scrollback", "children", "rename"] }` |
 | a `protocol` it doesn't speak, or no `owner` | `{ "type": "refused", "protocol": 2, "version": "<dotagents>", "reason": "..." }`, then it closes the connection |
 
 The `owner` (up to 256 characters) says whose sessions these are: the sidebar uses one per workspace, or per window when no folder is open. A connection sees, and acts on, only its owner's sessions, so two windows can both have a session `s1`. Several connections may share an owner (a window and its reload). With `"watch": true` a connection only follows its owner's sessions and doesn't keep them running, as a window does (`dotagents agent` greets so). A connection greets once: a second greeting is refused, so its owner never changes under its sessions.
@@ -41,6 +41,7 @@ The `owner` (up to 256 characters) says whose sessions these are: the sidebar us
 | `{ "type": "resize", "id", "cols", "rows" }` | Resizes the terminal and its copy of the screen. |
 | `{ "type": "note", "id", "data" }` | Writes `data` on the session's screen, as if the agent had printed it (the sidebar's "[exited]" lines). |
 | `{ "type": "kill", "id" }` | Stops the session and forgets its screen; answered with `stopped` once the process has really ended. Its children are stopped too. |
+| `{ "type": "rename", "conversation", "name" }` | Names a conversation in its agent, by typing the agent's `/rename` in its prompt (the capability `rename`); answered with `renamed`. `conversation` is the agent's own id, `name` one line of up to 256 characters. |
 | `{ "type": "snapshot", "scrollback"? }` | Asks for every screen of the owner, each with at most `scrollback` lines above it when given (all the history otherwise). |
 
 ### Host to client
@@ -52,11 +53,16 @@ The `owner` (up to 256 characters) says whose sessions these are: the sidebar us
 | `{ "type": "stopped", "id" }` | The process a `kill` stopped has ended. |
 | `{ "type": "child", "id", "child", "opened"? }` | A child was opened (`opened` is `true`: its process starts now, also again under the same id), or something about it changed; `child` is `null` when its session was started again without being one. |
 | `{ "type": "closed", "id" }` | A child was stopped, by a `kill` of another connection or because its owner's windows are gone. |
+| `{ "type": "renamed", "conversation", "name", "result" }` | How a `rename` went, only to who asked: `renamed` (the agent took the command), `busy` (its prompt wasn't empty: nothing was typed), `unsent` (the prompt never showed the whole command, which may still be there), `ended` (the agent isn't running) or `missing` (none of the owner's sessions is in that conversation). |
 | `{ "type": "snapshot", "sessions": { "<id>": { "screen", "cols", "rows", "running", "exitCode", "child"? } } }` | The owner's screens, serialized with their colors, at the size each was drawn. Output that arrives while a snapshot is taken comes after it, once, never in it and after it both. Snapshots asked for together come back in order. |
 
 ## Children
 
 A session one of the owner's sessions opened (`dotagents agent`), the capability `children`. `child` is `{ "parent", "agent", "state", "cwd"?, "conversation"? }`: the id of the session that asked, what runs there (`claude` or `codex`), its folder, how the task it was given is going (`working`, `done` or `error`) and the agent's own id for the conversation, once known. A client starts its sessions with `DOTAGENTS_HOST_OWNER` (the owner) and `DOTAGENTS_HOST_SESSION` (the session's id) in their environment, which is how `dotagents agent` knows where to open one.
+
+## Conversations
+
+The host knows which conversation a session is in from the file its environment names in `DOTAGENTS_SESSION_FILE`, where the agent's `SessionStart` hook writes its JSON (`session_id`), read again at each `rename`; for a child without one, from its `conversation`.
 
 ## Lifetime
 

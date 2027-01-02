@@ -1,6 +1,6 @@
 // `sessions` lists Claude Code's and Codex's sessions on both sides of the machine; `sessions rm`
 // deletes the ones picked, after one question in a terminal. A running one goes only when the user
-// says so there; --yes never deletes one. (The archive skill writes a session to .artifacts/sessions/.)
+// says so there; --yes never deletes one. `sessions rename` names one open in the sidebar. (The archive skill writes a session to .artifacts/sessions/.)
 
 import type { AccountLabels } from "../../../skills/archive/scripts/archive-session.ts";
 import { accountColors, accountLabels } from "../../../core/accounts/account-labels.ts";
@@ -8,6 +8,7 @@ import { UsageError } from "../../../core/common.ts";
 import { checkWarn, displayPath, fancy, finish, header, ink, interactive, line, report, section, tone } from "../../../core/output/output.ts";
 import { type Session, deleteSession, listSessions, peerRunning, runningIds, sessionSource, sessionSources } from "../../../core/sessions/sessions.ts";
 import { classifyForRm, keptBecause } from "../../../core/sessions/rm-policy.ts";
+import { renameOpen } from "../../../core/sessions/rename.ts";
 import { sessionRecords } from "../../../core/sessions/session-view.ts";
 import { state } from "../../../core/state.ts";
 import { plural, type Command, type Context, fitHint, workspaceArg } from "../shared.ts";
@@ -217,5 +218,39 @@ export const sessionsRm: Command = {
     section("Sessions");
     for (const s of doomed) deleteSession(s, { evenRunning: alsoRunning.includes(s) });
     finish();
+  },
+};
+
+const MAX_NAME = 256; // what the host takes
+const WHOLE_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+// Why a session wasn't renamed, and what to do about it
+const NOT_RENAMED = {
+  busy: "its prompt has to be empty. Send or clear what is in it, or answer its question, and try again",
+  unsent: "the agent didn't take the command, which may still be in its prompt",
+  ended: "its agent isn't running. Restart the session and try again",
+  missing: "it isn't open in this workspace's sidebar",
+};
+
+export const sessionsRename: Command = {
+  name: "sessions rename",
+  usage: "<id> <name>",
+  summary: "name a session open in the sidebar, this one or another",
+  more: ["run it inside a session of the sidebar, in the same workspace;", "the agent's own /rename does it, so its prompt has to be empty"],
+  group: "Workspace",
+  async run({ positional }) {
+    const [id, ...words] = positional;
+    const name = words.join(" ").replace(/[\s\p{Cc}]+/gu, " ").trim();
+    if (!id || !name) throw new UsageError('Usage: dotagents sessions rename <id> "<name>"');
+    if (name.length > MAX_NAME) throw new UsageError(`The name has ${name.length} characters; the most is ${MAX_NAME}`);
+    const owner = process.env.DOTAGENTS_HOST_OWNER; // told by the sidebar to its sessions
+    if (!owner) throw new Error("Run it inside a session of the dotagents sidebar: it renames the sessions open there");
+    // A whole id needs no list: it is quicker, and a new conversation may have no transcript yet
+    const conversation = WHOLE_ID.test(id) ? id : byIds([id], listSessions({ warn: console.error }))[0].id;
+    if (state.dryRun) return console.log(`Would rename ${conversation} to "${name}".`);
+    const result = await renameOpen(owner, conversation, name);
+    if (!result) throw new Error("dotagents host didn't answer, or is from before it could rename: end it once its agents are done, and reload the window");
+    if (result !== "renamed") throw new Error(`${conversation} was not renamed: ${NOT_RENAMED[result]}`);
+    console.log(`Renamed ${conversation} to "${name}".`);
   },
 };

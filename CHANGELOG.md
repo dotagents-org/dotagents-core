@@ -25,6 +25,7 @@ What changed for someone who updates a clone. The format follows [Keep a Changel
 
 ### Added
 
+- **`dotagents sessions rename <id> <name>`.** Run in a session of the sidebar, it names that conversation or another one open in the same workspace, Claude Code's or Codex's, also while it works: the host types the agent's own `/rename` when its prompt is empty. The host's protocol gains the capability `rename`. Needs the host restarted.
 - **The start API says whose account each profile is:** `account`, with its name and email, and the organization's name on Claude Team and Enterprise, for the accounts panel of the sidebar. `usage --json` doesn't carry it.
 - **Everything of dotagents in `~/.dotagents`.** The state that was in `~/.config/dotagents` and the accounts' folders that were `~/.claude-<name>` and `~/.codex-<name>` are now together there. `dotagents install` moves them, logins included, with those accounts' sessions closed; until then they are read where they are.
 - **`dotagents agent` in the sidebar.** Run in a session of the sidebar, the agent opens beside it as a session of its own, live, where you can type and answer its permissions; elsewhere it stays in the background. It opens in the current account. `agent stop` also closes that session. The host's protocol gains the capability `children`. Needs a sidebar that knows it, and the host restarted.

@@ -27,6 +27,7 @@ dotagents <command> [options]
 | [`untrack <path>`](#dotagents-untrack) | Stops tracking a workspace. Its files are not touched. |
 | [`sessions [path] [--all] [--agent claude|codex] [--json]`](#dotagents-sessions) | Lists Claude Code's and Codex's sessions on both sides of the machine: title, account, size. |
 | [`sessions rm [ids…] [--all] [--agent claude|codex] [--yes]`](#dotagents-sessions-rm) | Deletes Claude Code's and Codex's sessions after one confirmation; a running one only when you say so in a terminal. |
+| [`sessions rename <id> <name>`](#dotagents-sessions-rename) | Names a session open in the sidebar, in the agent itself: the one that runs the command or another. |
 | [`skills`](#dotagents-skills) | Lists the own skills and the registered third-party ones. |
 | [`skills add <source>`](#dotagents-skills-add) | Registers third-party skills in the catalog. |
 | [`skills remove <name>`](#dotagents-skills-remove) | Removes a third-party skill from the catalog. |
@@ -421,6 +422,18 @@ A running session is deleted only when you confirm it in a terminal: **N session
 A Codex conversation can't be ended by dotagents, so it is never deleted while it is open: on Linux and WSL, where `/proc` tells, its rollout held open by a process, or the conversation the command itself runs in (`CODEX_THREAD_ID`), is kept. A closed one written in the last 10 minutes is asked about first. When the process probe is incomplete or unavailable (including the other side of the machine and Windows) it can't say whether Codex still has it open, so it is asked about like a running one, and Codex's own `codex delete` may reach a conversation a running Codex owns: close Codex on it first. Right before deletion, dotagents rechecks the original side and folder and scans the rollout inventory again. It keeps the conversation when a rollout was added or changed, when it cannot confirm the original destination, or when the inventory is incomplete. A rollout whose first record exceeds 32 MiB leaves the inventory incomplete. A rollout already known to be open blocks deletion even when the process probe is incomplete and you confirm.
 
 `--yes` skips the questions and never deletes a running session, nor a Codex one it can't see; without a terminal, `sessions rm` needs `--yes`. `--dry-run` shows what would be deleted without deleting.
+
+## dotagents sessions rename
+
+```
+dotagents sessions rename <id> <name>
+```
+
+Names a Claude Code or Codex conversation open in the [sidebar](https://github.com/dotagents-org/dotagents-sidebar), so an agent can name its own session, or another, when you ask. `id` is the conversation's, whole or a unique start, as `sessions` lists it; an agent's own is in `$CLAUDE_CODE_SESSION_ID` (Claude Code) or `$CODEX_THREAD_ID` (Codex).
+
+`dotagents host` types the agent's own `/rename` in that session, also while it works, so the agent keeps the name and dotagents writes nothing in the transcript. The sidebar's list shows the new name, unless the row has a name of its own.
+
+It runs inside a session of the sidebar and reaches the ones of the same workspace. It changes nothing, says why and exits with 1 when the session isn't open there, its agent ended, or its prompt isn't empty (a draft, or a question waiting for an answer). `--dry-run` only says what it would do.
 
 ## dotagents agent
 
